@@ -91,9 +91,87 @@ tm = build_text_model("mobileclip2:b", device="cpu")
 import clip  # noqa: E402  (installed by ultralytics for the tokenizer)
 
 enc = tm.encoder.eval()
+sd = {k: v.float() for k, v in enc.state_dict().items()}
+print("TorchScript text encoder tensors:")
+for k, v in list(sd.items())[:40]:
+    print(f"  {k} {tuple(v.shape)}")
+print(f"  ... {len(sd)} total")
+
+
+class TextEncoder(torch.nn.Module):
+    """Plain CLIP text transformer (open_clip layout) rebuilt from the TorchScript
+    weights, with attention written out so the ONNX exporter sees static ranks."""
+
+    def __init__(self, sd, quick_gelu=False):
+        super().__init__()
+        key = next(k for k in sd if k.endswith("token_embedding.weight"))
+        p = key[: -len("token_embedding.weight")]
+        self.p, self.sd, self.quick = p, sd, quick_gelu
+        self.tok = torch.nn.Parameter(sd[p + "token_embedding.weight"])
+        self.pos = torch.nn.Parameter(sd[p + "positional_embedding"])
+        self.width = self.tok.shape[1]
+        self.layers = 0
+        while f"{p}transformer.resblocks.{self.layers}.ln_1.weight" in sd:
+            self.layers += 1
+        self.heads = max(1, self.width // 64)
+        tp = sd.get(p + "text_projection")
+        if tp is None:
+            tp = sd[p + "text_projection.weight"].t()
+        self.proj = torch.nn.Parameter(tp.contiguous())
+        print(f"text encoder: prefix '{p}', width {self.width}, layers {self.layers}, heads {self.heads}, "
+              f"proj {tuple(self.proj.shape)}")
+
+    def w(self, name):
+        return self.sd[self.p + name]
+
+    def ln(self, x, name):
+        return torch.nn.functional.layer_norm(x, (self.width,), self.w(name + ".weight"), self.w(name + ".bias"))
+
+    def forward(self, tokens):
+        n, ctx = tokens.shape
+        x = self.tok[tokens] + self.pos[:ctx]
+        mask = torch.full((ctx, ctx), float("-inf")).triu(1)
+        hd = self.width // self.heads
+        for i in range(self.layers):
+            b = f"transformer.resblocks.{i}."
+            h = self.ln(x, b + "ln_1")
+            qkv = h @ self.w(b + "attn.in_proj_weight").t() + self.w(b + "attn.in_proj_bias")
+            q, k, v = qkv.split(self.width, dim=-1)
+            q = q.reshape(n, ctx, self.heads, hd).transpose(1, 2)
+            k = k.reshape(n, ctx, self.heads, hd).transpose(1, 2)
+            v = v.reshape(n, ctx, self.heads, hd).transpose(1, 2)
+            att = (q @ k.transpose(-1, -2)) / (hd ** 0.5) + mask
+            o = (att.softmax(-1) @ v).transpose(1, 2).reshape(n, ctx, self.width)
+            o = o @ self.w(b + "attn.out_proj.weight").t() + self.w(b + "attn.out_proj.bias")
+            if self.p + b + "ls_1.gamma" in self.sd:
+                o = o * self.w(b + "ls_1.gamma")
+            x = x + o
+            h = self.ln(x, b + "ln_2")
+            h = h @ self.w(b + "mlp.c_fc.weight").t() + self.w(b + "mlp.c_fc.bias")
+            h = h * torch.sigmoid(1.702 * h) if self.quick else torch.nn.functional.gelu(h)
+            h = h @ self.w(b + "mlp.c_proj.weight").t() + self.w(b + "mlp.c_proj.bias")
+            if self.p + b + "ls_2.gamma" in self.sd:
+                h = h * self.w(b + "ls_2.gamma")
+            x = x + h
+        x = self.ln(x, "ln_final")
+        pooled = x[torch.arange(n), tokens.argmax(-1)]
+        out = pooled @ self.proj
+        return out / out.norm(dim=-1, keepdim=True)
+
+
 dummy_tok = clip.tokenize(["a photo of a cat", "remote"], truncate=True)
+probe = clip.tokenize(["cat", "red car", "a photo of keys", "traffic light"], truncate=True)
+ts_out = enc(probe).float()
+best = None
+for quick in (False, True):
+    te = TextEncoder(sd, quick).eval()
+    c = torch.nn.functional.cosine_similarity(te(probe), ts_out).min().item()
+    print(f"rebuilt encoder (quick_gelu={quick}) vs TorchScript: min cos {c:.6f}")
+    if best is None or c > best[0]:
+        best = (c, te)
+assert best[0] > 0.9999, "rebuilt text encoder doesn't reproduce the TorchScript one"
 text_fp32 = os.path.join(OUT, "mobileclip2-text.onnx")
-torch.onnx.export(enc, (dummy_tok,), text_fp32, input_names=["tokens"], output_names=["embeds"],
+torch.onnx.export(best[1], (dummy_tok,), text_fp32, input_names=["tokens"], output_names=["embeds"],
                   dynamic_axes={"tokens": {0: "n"}, "embeds": {0: "n"}}, opset_version=17, dynamo=False)
 from onnxruntime.quantization import QuantType, quantize_dynamic  # noqa: E402
 
