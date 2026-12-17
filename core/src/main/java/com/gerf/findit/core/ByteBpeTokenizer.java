@@ -39,7 +39,10 @@ public final class ByteBpeTokenizer {
         JSONObject root = new JSONObject(tokenizerJson);
         JSONObject model = root.getJSONObject("model");
         JSONObject v = model.getJSONObject("vocab");
-        for (String k : v.keySet()) { int id = v.getInt(k); vocab.put(k, id); idToToken.put(id, k); }
+        // keys(), not keySet(): Android's org.json only has keySet() as a hidden API.
+        for (java.util.Iterator<String> it = v.keys(); it.hasNext(); ) {
+            String k = it.next(); int id = v.getInt(k); vocab.put(k, id); idToToken.put(id, k);
+        }
         JSONArray merges = model.getJSONArray("merges");
         for (int i = 0; i < merges.length(); i++) {
             Object m = merges.get(i);

@@ -1,0 +1,63 @@
+name: Emulator self-test
+
+# The released APK on an Android emulator: downloads Florence-2 and the Live models
+# through the app, searches a test photo, and runs Live on the emulator's camera.
+# x86_64 emulator images run the arm64 APK through Android's ARM translation.
+on:
+  workflow_dispatch:
+  workflow_run:
+    workflows: ["Build APK"]
+    types: [completed]
+
+concurrency:
+  group: emulator
+  cancel-in-progress: true
+
+jobs:
+  emulator:
+    if: ${{ github.event_name == 'workflow_dispatch' || github.event.workflow_run.conclusion == 'success' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 75
+    strategy:
+      fail-fast: false
+      matrix:
+        api: [34, 30]
+    steps:
+      - uses: actions/checkout@v4
+      - name: Released APK and test photo
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release download --pattern FindIt.apk
+          gh release download live-models-v1 --pattern coco-cats.rgb
+          python3 - <<'PY'
+          import struct
+          from PIL import Image
+          d = open("coco-cats.rgb", "rb").read()
+          w, h = struct.unpack(">II", d[:8])
+          Image.frombytes("RGB", (w, h), d[8:8 + w * h * 3]).save("selftest.jpg", quality=92)
+          print("selftest.jpg", w, h)
+          PY
+          ls -la
+      - name: Enable KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - name: Run on the emulator
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: ${{ matrix.api }}
+          arch: x86_64
+          target: google_apis
+          ram-size: 6144M
+          disk-size: 8G
+          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back virtualscene
+          disable-animations: true
+          script: bash tools/emulator_test.sh
+      - name: Logs and screenshots
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: emulator-api${{ matrix.api }}
+          path: out/

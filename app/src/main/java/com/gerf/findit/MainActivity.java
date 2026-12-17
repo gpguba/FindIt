@@ -128,6 +128,15 @@ public class MainActivity extends Activity {
         s.setAllowFileAccess(false);
         s.setAllowContentAccess(false);
         web.addJavascriptInterface(new Bridge(), "FIAndroid");
+        web.setWebChromeClient(new android.webkit.WebChromeClient() {
+            @Override public boolean onConsoleMessage(android.webkit.ConsoleMessage m) {
+                android.util.Log.println(m.messageLevel() == android.webkit.ConsoleMessage.MessageLevel.ERROR
+                        ? android.util.Log.ERROR : android.util.Log.INFO, "FindItJS",
+                        m.message() + " (" + m.sourceId() + ":" + m.lineNumber() + ")");
+                return true;
+            }
+        });
+        if (SelfTest.requested(this)) SelfTest.active = true;
         web.setWebViewClient(new WebViewClient() {
             @Override
             public WebResourceResponse shouldInterceptRequest(WebView view, WebResourceRequest req) {
@@ -165,6 +174,11 @@ public class MainActivity extends Activity {
                 ui.removeCallbacks(downloadTick); ui.post(downloadTick);
                 if (pendingShared != null) { Uri u = pendingShared; pendingShared = null; loadPhoto(u); }
                 warmUp();
+                if (SelfTest.active && !SelfTest.started) {
+                    SelfTest.started = true;
+                    if (SelfTest.photo(MainActivity.this).isFile()) loadPhoto(Uri.fromFile(SelfTest.photo(MainActivity.this)));
+                    ui.postDelayed(() -> web.evaluateJavascript(SelfTest.asset(MainActivity.this, "selftest-main.js"), null), 2000);
+                }
             }
         });
         setContentView(web);
@@ -754,7 +768,8 @@ public class MainActivity extends Activity {
                 result.put("thermal", th);
                 result.put("firstAfterLoad", firstAfterLoad);
             } catch (Throwable e) {
-                err = "Florence-2 failed: " + e.getMessage();
+                android.util.Log.e(SelfTest.TAG, "Florence-2 search failed", e);
+                err = "Florence-2 failed: " + SelfTest.describe(e);
             }
             running = false;
             cancelRequested = false;
@@ -919,6 +934,7 @@ public class MainActivity extends Activity {
                 pushPhoto();
                 pushState();
             } catch (Exception e) {
+                android.util.Log.e(SelfTest.TAG, "photo " + uri, e);
                 js("FIUI.onError(" + q("Couldn't open that photo.") + ")");
             }
         });

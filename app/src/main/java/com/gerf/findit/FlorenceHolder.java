@@ -34,7 +34,11 @@ final class FlorenceHolder {
             String[] names = {"vision_encoder_quantized.onnx", "embed_tokens_quantized.onnx",
                     "encoder_model_quantized.onnx", "decoder_model_merged_quantized.onnx"};
             sessions = new OrtSession[4];
-            for (int i = 0; i < 4; i++) sessions[i] = env.createSession(new File(d, names[i]).getPath(), so);
+            for (int i = 0; i < 4; i++) {
+                long t0 = System.currentTimeMillis();
+                sessions[i] = env.createSession(new File(d, names[i]).getPath(), so);
+                android.util.Log.i(SelfTest.TAG, "Florence-2 " + names[i] + " loaded in " + (System.currentTimeMillis() - t0) + " ms");
+            }
             String tj = new String(Files.readAllBytes(new File(d, "tokenizer.json").toPath()), StandardCharsets.UTF_8);
             florence = new Florence(env, sessions[0], sessions[1], sessions[2], sessions[3], new ByteBpeTokenizer(tj));
             loadedThreads = threads;
@@ -42,7 +46,8 @@ final class FlorenceHolder {
             lastError = "";
             return florence;
         } catch (Throwable t) {
-            lastError = String.valueOf(t.getMessage());
+            android.util.Log.e(SelfTest.TAG, "Florence-2 load failed", t);
+            lastError = "loading the model: " + SelfTest.describe(t);
             release();
             return null;
         }

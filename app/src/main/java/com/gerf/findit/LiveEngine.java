@@ -51,11 +51,13 @@ final class LiveEngine {
             try (InputStream in = c.getAssets().open("clip_bpe_vocab.bin")) { tok = new ClipTokenizer(in); }
             if (yoloe != null) yoloe.close();
             yoloe = new YoloeLive(env, textSession, detSession, tok);
+            android.util.Log.i(SelfTest.TAG, "Live models loaded: " + detName + ", " + threads + " threads");
             loadedDetector = detName;
             lastError = "";
             return yoloe;
         } catch (Throwable t) {
-            lastError = String.valueOf(t.getMessage());
+            android.util.Log.e(SelfTest.TAG, "Live model load failed", t);
+            lastError = "Couldn't load the Live models: " + SelfTest.describe(t);
             yoloe = null; loadedDetector = null;
             return null;
         }

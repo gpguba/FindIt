@@ -79,7 +79,7 @@ public class LiveActivity extends Activity {
     private YoloeLive yoloe;
     private float[] tensor;
     private final float[] lb = new float[5];
-    private long lastFrameNs = 0;
+    private long lastFrameNs = 0, frames = 0;
     private double fps = 0;
 
     private boolean wasReady, wasSmallReady;
@@ -116,6 +116,15 @@ public class LiveActivity extends Activity {
         web.getSettings().setAllowFileAccess(false);
         web.getSettings().setAllowContentAccess(false);
         web.addJavascriptInterface(new Bridge(), "FILive");
+        web.setWebChromeClient(new android.webkit.WebChromeClient() {
+            @Override public boolean onConsoleMessage(android.webkit.ConsoleMessage m) {
+                android.util.Log.println(m.messageLevel() == android.webkit.ConsoleMessage.MessageLevel.ERROR
+                        ? android.util.Log.ERROR : android.util.Log.INFO, "FindItJS",
+                        m.message() + " (" + m.sourceId() + ":" + m.lineNumber() + ")");
+                return true;
+            }
+        });
+
         web.setWebViewClient(new WebViewClient() {
             @Override public WebResourceResponse shouldInterceptRequest(WebView v, WebResourceRequest r) {
                 Uri u = r.getUrl();
@@ -136,6 +145,7 @@ public class LiveActivity extends Activity {
                 pushState();
                 pushLayout();
                 if (Bundles.downloading(LiveActivity.this, Bundles.LIVE)) ui.post(downloadTick);
+                if (SelfTest.active) ui.postDelayed(() -> web.evaluateJavascript(SelfTest.asset(LiveActivity.this, "selftest-live.js"), null), 1500);
             }
         });
         root.addView(web, new FrameLayout.LayoutParams(-1, -1));
@@ -283,10 +293,14 @@ public class LiveActivity extends Activity {
             cm.openCamera(id, new CameraDevice.StateCallback() {
                 @Override public void onOpened(CameraDevice d) { opening = false; camera = d; startSession(); }
                 @Override public void onDisconnected(CameraDevice d) { opening = false; d.close(); camera = null; }
-                @Override public void onError(CameraDevice d, int e) { opening = false; d.close(); camera = null; js("Live.onError('Camera error " + e + "')"); }
+                @Override public void onError(CameraDevice d, int e) {
+                    android.util.Log.e(SelfTest.TAG, "camera error " + e);
+                    opening = false; d.close(); camera = null; js("Live.onError('Camera error " + e + "')");
+                }
             }, camHandler);
             ui.post(() -> { configureTransform(); pushLayout(); pushState(); });
         } catch (CameraAccessException | SecurityException e) {
+            android.util.Log.e(SelfTest.TAG, "open camera", e);
             opening = false;
             js("Live.onError(" + JSONObject.quote("Can't open the camera: " + e.getMessage()) + ")");
         }
@@ -310,10 +324,14 @@ public class LiveActivity extends Activity {
                     session = s;
                     applyRequest();
                 }
-                @Override public void onConfigureFailed(CameraCaptureSession s) { js("Live.onError('Camera setup failed')"); }
+                @Override public void onConfigureFailed(CameraCaptureSession s) {
+                    android.util.Log.e(SelfTest.TAG, "camera session configure failed " + previewSize + " + " + analysisSize);
+                    js("Live.onError('Camera setup failed')");
+                }
             }, camHandler);
-        } catch (CameraAccessException e) {
-            js("Live.onError('Camera setup failed')");
+        } catch (CameraAccessException | RuntimeException e) {
+            android.util.Log.e(SelfTest.TAG, "camera session", e);
+            js("Live.onError(" + JSONObject.quote("Camera setup failed: " + SelfTest.describe(e)) + ")");
         }
     }
 
@@ -364,26 +382,34 @@ public class LiveActivity extends Activity {
     private void onFrame(ImageReader r) {
         Image img = r.acquireLatestImage();
         if (img == null) return;
+        final YoloeLive y = yoloe;
         try {
-            if (paused || busy || yoloe == null) return;
+            if (paused || busy || y == null) return;
             busy = true;
-            if (promptsDirty) {
-                promptsDirty = false;
-                yoloe.setPrompts(prompts);
-                js("Live.onPrompts(" + new JSONArray(yoloe.labels()) + "," + String.format(java.util.Locale.US, "%.0f", yoloe.lastTextMs) + ")");
+            List<Det> dets;
+            double convMs;
+            synchronized (y) {   // the self-test photo check shares the model
+                if (promptsDirty) {
+                    promptsDirty = false;
+                    y.setPrompts(prompts);
+                    js("Live.onPrompts(" + new JSONArray(y.labels()) + "," + String.format(java.util.Locale.US, "%.0f", y.lastTextMs) + ")");
+                }
+                y.conf = conf;
+                if (y.labels().isEmpty()) return;
+                long t0 = System.nanoTime();
+                Image.Plane[] p = img.getPlanes();
+                LiveFrames.yuvToTensor(p[0].getBuffer(), p[1].getBuffer(), p[2].getBuffer(), img.getWidth(), img.getHeight(),
+                        p[0].getRowStride(), p[1].getRowStride(), p[1].getPixelStride(), frameRotation(),
+                        tensor, YoloeLive.W, YoloeLive.H, lb);
+                convMs = (System.nanoTime() - t0) / 1e6;
+                img.close();
+                img = null;
+                ImageOps.Letterbox box = ImageOps.Letterbox.of(lb[0], (int) lb[1], (int) lb[2], (int) lb[3], (int) lb[4]);
+                dets = y.detectPrepared(tensor, box);
             }
-            yoloe.conf = conf;
-            if (yoloe.labels().isEmpty()) { busy = false; return; }
-            long t0 = System.nanoTime();
-            Image.Plane[] p = img.getPlanes();
-            LiveFrames.yuvToTensor(p[0].getBuffer(), p[1].getBuffer(), p[2].getBuffer(), img.getWidth(), img.getHeight(),
-                    p[0].getRowStride(), p[1].getRowStride(), p[1].getPixelStride(), frameRotation(),
-                    tensor, YoloeLive.W, YoloeLive.H, lb);
-            double convMs = (System.nanoTime() - t0) / 1e6;
-            img.close();
-            img = null;
-            ImageOps.Letterbox box = ImageOps.Letterbox.of(lb[0], (int) lb[1], (int) lb[2], (int) lb[3], (int) lb[4]);
-            List<Det> dets = yoloe.detectPrepared(tensor, box);
+            if (++frames % 30 == 1) android.util.Log.i(SelfTest.TAG, String.format(java.util.Locale.US,
+                    "live frame %d: %dx%d rot %d, %d boxes, conv %.1f ms, run %.1f ms, %.1f fps",
+                    frames, analysisSize.getWidth(), analysisSize.getHeight(), frameRotation(), dets.size(), convMs, y.lastRunMs, fps));
             long now = System.nanoTime();
             if (lastFrameNs > 0) {
                 double inst = 1e9 / (now - lastFrameNs);
@@ -398,9 +424,10 @@ public class LiveActivity extends Activity {
                 o.put("b", new JSONArray(new double[]{d.x1 / lb[3], d.y1 / lb[4], d.x2 / lb[3], d.y2 / lb[4]}));
                 out.put(o);
             }
-            js(String.format(java.util.Locale.US, "Live.onFrame(%s,%.1f,%.1f,%.1f,%.1f)", out, fps, convMs, yoloe.lastRunMs, yoloe.lastPostMs));
+            js(String.format(java.util.Locale.US, "Live.onFrame(%s,%.1f,%.1f,%.1f,%.1f)", out, fps, convMs, y.lastRunMs, y.lastPostMs));
         } catch (Throwable t) {
-            js("Live.onError(" + JSONObject.quote("Detection failed: " + t.getMessage()) + ")");
+            android.util.Log.e(SelfTest.TAG, "live frame", t);
+            js("Live.onError(" + JSONObject.quote("Detection failed: " + SelfTest.describe(t)) + ")");
         } finally {
             if (img != null) img.close();
             busy = false;
@@ -442,5 +469,33 @@ public class LiveActivity extends Activity {
         @JavascriptInterface public void start() { ui.post(() -> startIfReady(true)); }
         @JavascriptInterface public void close() { ui.post(LiveActivity.this::finish); }
         @JavascriptInterface public String state() { return "{}"; }
+        /** Self-test only: Live models on the self-test photo, same code as camera frames but from ARGB. */
+        @JavascriptInterface public String selfTestPhoto(String promptText) {
+            if (!SelfTest.active) return "";
+            try {
+                android.graphics.Bitmap b = android.graphics.BitmapFactory.decodeFile(SelfTest.photo(LiveActivity.this).getPath());
+                if (b == null) return "{\"error\":\"no photo\"}";
+                int w = b.getWidth(), h = b.getHeight();
+                int[] px = new int[w * h];
+                b.getPixels(px, 0, w, 0, 0, w, h);
+                YoloeLive y = LiveEngine.get(LiveActivity.this, false);
+                if (y == null) return new JSONObject().put("error", LiveEngine.lastError).toString();
+                List<String> ps = new ArrayList<>();
+                for (String s : promptText.split(",")) if (!s.trim().isEmpty()) ps.add(s.trim());
+                synchronized (y) {
+                    y.setPrompts(ps);
+                    List<Det> dets = y.detect(px, w, h);
+                    JSONArray out = new JSONArray();
+                    for (Det d : dets) out.put(new JSONObject().put("l", d.label).put("s", Math.round(d.score * 100) / 100.0)
+                            .put("b", new JSONArray(new double[]{d.x1, d.y1, d.x2, d.y2})));
+                    promptsDirty = true;   // camera frames go back to the page's prompts
+                    return new JSONObject().put("w", w).put("h", h).put("dets", out)
+                            .put("runMs", y.lastRunMs).put("textMs", y.lastTextMs).toString();
+                }
+            } catch (Throwable t) {
+                android.util.Log.e(SelfTest.TAG, "self-test photo", t);
+                return "{\"error\":" + JSONObject.quote(SelfTest.describe(t)) + "}";
+            }
+        }
     }
 }
