@@ -2,6 +2,13 @@ package com.gerf.findit.core;
 
 /** GPT-2 / CLIP bytes_to_unicode(): a reversible map from bytes to printable characters. */
 final class ByteLevel {
+    /**
+     * Unicode White_Space as the inside of a character class. Android's regex engine (ICU)
+     * rejects Pattern.UNICODE_CHARACTER_CLASS, and plain \\s means different things on
+     * desktop Java (ASCII) and Android (Unicode), so the tokenizers spell it out.
+     */
+    static final String WS = "\\t\\n\\u000B\\f\\r \\u0085\\u00A0\\u1680\\u2000-\\u200A\\u2028\\u2029\\u202F\\u205F\\u3000";
+
     private ByteLevel() { }
 
     static char[] byteToChar() {

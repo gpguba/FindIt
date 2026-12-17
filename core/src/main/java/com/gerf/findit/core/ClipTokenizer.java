@@ -25,9 +25,9 @@ public final class ClipTokenizer {
     public static final int SOT = 49406, EOT = 49407, CONTEXT = 77;
 
     private static final Pattern PAT = Pattern.compile(
-            "<\\|startoftext\\|>|<\\|endoftext\\|>|'s|'t|'re|'ve|'m|'ll|'d|[\\p{L}]+|[\\p{N}]|[^\\s\\p{L}\\p{N}]+",
-            Pattern.CASE_INSENSITIVE | Pattern.UNICODE_CASE | Pattern.UNICODE_CHARACTER_CLASS);
-    private static final Pattern WS = Pattern.compile("\\s+", Pattern.UNICODE_CHARACTER_CLASS);
+            "<\\|startoftext\\|>|<\\|endoftext\\|>|'s|'t|'re|'ve|'m|'ll|'d|[\\p{L}]+|[\\p{N}]|[^" + ByteLevel.WS + "\\p{L}\\p{N}]+",
+            Pattern.CASE_INSENSITIVE | Pattern.UNICODE_CASE);
+    private static final Pattern WS = Pattern.compile("[" + ByteLevel.WS + "]+");
 
     private final Map<String, Integer> encoder = new HashMap<>();
     private final Map<String, Integer> ranks = new HashMap<>();

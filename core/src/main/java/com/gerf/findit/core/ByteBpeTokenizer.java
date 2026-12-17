@@ -20,9 +20,9 @@ import java.util.regex.Pattern;
  * <s> ... </s>; decodes keeping added tokens such as <loc_123>.
  */
 public final class ByteBpeTokenizer {
+    private static final String W = ByteLevel.WS;
     private static final Pattern GPT2 = Pattern.compile(
-            "'s|'t|'re|'ve|'m|'ll|'d| ?\\p{L}+| ?\\p{N}+| ?[^\\s\\p{L}\\p{N}]+|\\s+(?!\\S)|\\s+",
-            Pattern.UNICODE_CHARACTER_CLASS);
+            "'s|'t|'re|'ve|'m|'ll|'d| ?\\p{L}+| ?\\p{N}+| ?[^" + W + "\\p{L}\\p{N}]+|[" + W + "]+(?![^" + W + "])|[" + W + "]+");
 
     private final Map<String, Integer> vocab = new HashMap<>();
     private final Map<String, Integer> ranks = new HashMap<>();
