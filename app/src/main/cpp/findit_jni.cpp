@@ -50,7 +50,7 @@ static void ggml_to_logcat(enum ggml_log_level level, const char* text, void*) {
 extern "C" {
 
 JNIEXPORT jlong JNICALL
-Java_com_gerf_findit_Native_load(JNIEnv* env, jclass, jstring jpath, jint threads, jboolean repack) {
+Java_com_gerf_findit_Native_load(JNIEnv* env, jclass, jstring jpath, jint threads, jboolean repack, jboolean vitq8) {
     static bool log_set = false;
     if (!log_set) { ggml_log_set(ggml_to_logcat, nullptr); log_set = true; }
     g_load_error.clear();
@@ -67,6 +67,7 @@ Java_com_gerf_findit_Native_load(JNIEnv* env, jclass, jstring jpath, jint thread
     }
 
     if (repack) unsetenv("LA_NO_REPACK"); else setenv("LA_NO_REPACK", "1", 1);
+    if (vitq8) setenv("LA_VIT_Q8", "1", 1); else unsetenv("LA_VIT_Q8");
     auto t0 = std::chrono::steady_clock::now();
     la_ctx* ctx = la_capi_load(path.c_str(), threads);
     auto ms = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - t0).count();
@@ -157,6 +158,9 @@ Java_com_gerf_findit_Native_locate(JNIEnv* env, jclass, jlong h, jintArray jargb
     body += "}";
     return utf8_to_java(env, body);
 }
+
+JNIEXPORT void JNICALL
+Java_com_gerf_findit_Native_setProfile(JNIEnv*, jclass, jboolean on) { la_capi_set_profile(on ? 1 : 0); }
 
 JNIEXPORT void JNICALL
 Java_com_gerf_findit_Native_controlReset(JNIEnv*, jclass) { la_capi_control_reset(); }

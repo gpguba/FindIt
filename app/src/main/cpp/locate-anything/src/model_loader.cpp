@@ -45,6 +45,8 @@ static std::vector<int32_t> kv_i32_arr(gguf_context* g, const char* k){
 }
 
 bool ModelLoader::load(const std::string& path){
+    load_stats_set(0, 0, 0, 0);     // Find It: per-load facts start fresh
+    load_stats_set_vit_q8(0, 0);
     // Find It: metadata only (no_alloc=true); tensor bytes come from an mmap below.
     gguf_init_params p{ /*no_alloc=*/true, /*ctx=*/&ctx_ };
     gguf_ = gguf_init_from_file(path.c_str(), p);
@@ -104,6 +106,7 @@ bool ModelLoader::load(const std::string& path){
         if (t) tensors_[nm] = t;
     }
     if (!std::getenv("LA_NO_REPACK")) repack_for_cpu();
+    if (std::getenv("LA_VIT_Q8")) quantize_vit_q8();
     return cfg_.vit_hidden>0 && cfg_.vit_n_layers>0;
 }
 
@@ -276,9 +279,82 @@ ModelLoader::~ModelLoader(){
     if (device_ctx_) ggml_free(device_ctx_);
     if (gguf_) gguf_free(gguf_);
     if (ctx_)  ggml_free(ctx_);
+    if (q8_buf_) ggml_backend_buffer_free(q8_buf_);
+    if (q8_ctx_) ggml_free(q8_ctx_);
     if (repack_buf_) ggml_backend_buffer_free(repack_buf_);
     if (repack_ctx_) ggml_free(repack_ctx_);
     if (map_)  ::munmap(map_, map_size_);
+}
+
+// ---- Find It (experimental, opt-in): 8-bit vision encoder ----
+// Every LocateAnything GGUF keeps the vision tower in f32. This converts the
+// vision matmul weights that can be (row length divisible by 32: wqkv, wo, fc0,
+// and the projector) to Q8_0 at load, so they run on the int8 kernels (repacked
+// for i8mm where ggml has a kernel). fc1 (rows of 4304) stays f32. Changes the
+// numbers slightly, so the app offers it as a setting to compare.
+static bool vit_q8_candidate(const std::string& name, const ggml_tensor* t) {
+    static const std::regex re("^vit\\.blk\\.[0-9]+\\.(wqkv|wo|fc0)\\.weight$");
+    if (!(std::regex_match(name, re) || name == "proj.1.weight" || name == "proj.3.weight")) return false;
+    return t->type == GGML_TYPE_F32 && ggml_n_dims(t) == 2 && t->ne[0] % 32 == 0 && t->ne[1] % 4 == 0;
+}
+
+static ggml_backend_buffer_t alloc_weights(ggml_context* ctx, ggml_backend_buffer_type_t buft,
+                                           const std::vector<ggml_tensor*>& ts) {
+    ggml_backend_buffer_t b = ggml_backend_alloc_ctx_tensors_from_buft(ctx, buft);
+    if (!b) return nullptr;
+    if (std::strcmp(ggml_backend_buft_name(buft), "CPU_REPACK") == 0)
+        for (ggml_tensor* t : ts) if (!t->extra) { ggml_backend_buffer_free(b); return nullptr; }
+    ggml_backend_buffer_set_usage(b, GGML_BACKEND_BUFFER_USAGE_WEIGHTS);
+    return b;
+}
+
+void ModelLoader::quantize_vit_q8() {
+    auto t0 = std::chrono::steady_clock::now();
+    ggml_cpu_init();
+    std::vector<std::string> names;
+    for (auto& kv : tensors_) if (vit_q8_candidate(kv.first, kv.second)) names.push_back(kv.first);
+    if (names.empty()) return;
+    ggml_init_params ip{ ggml_tensor_overhead() * (names.size() + 1), nullptr, true };
+    q8_ctx_ = ggml_init(ip);
+    if (!q8_ctx_) return;
+    std::vector<ggml_tensor*> src, dst;
+    for (auto& n : names) {
+        ggml_tensor* s = tensors_[n];
+        ggml_tensor* d = ggml_new_tensor(q8_ctx_, GGML_TYPE_Q8_0, 2, s->ne);
+        ggml_set_name(d, n.c_str());
+        src.push_back(s); dst.push_back(d);
+    }
+    // Prefer the repacked (i8mm) layout; fall back to a plain CPU buffer.
+    ggml_backend_buffer_type_t rb = find_repack_buft();
+    if (rb) q8_buf_ = alloc_weights(q8_ctx_, rb, dst);
+    if (!q8_buf_) {
+        for (ggml_tensor* d : dst) { d->buffer = nullptr; d->data = nullptr; d->extra = nullptr; }
+        q8_buf_ = alloc_weights(q8_ctx_, ggml_backend_cpu_buffer_type(), dst);
+    }
+    if (!q8_buf_) { LA_LOG("vit q8: allocation failed"); ggml_free(q8_ctx_); q8_ctx_ = nullptr; return; }
+
+    std::atomic<size_t> next{0};
+    auto work = [&] {
+        std::vector<uint8_t> tmp;
+        for (size_t i; (i = next.fetch_add(1)) < dst.size(); ) {
+            const int64_t k = src[i]->ne[0], rows = src[i]->ne[1];
+            tmp.resize(ggml_row_size(GGML_TYPE_Q8_0, k) * rows);
+            ggml_quantize_chunk(GGML_TYPE_Q8_0, (const float*)src[i]->data, tmp.data(), 0, rows, k, nullptr);
+            ggml_backend_tensor_set(dst[i], tmp.data(), 0, tmp.size());
+        }
+    };
+    unsigned nth = std::max(1u, std::min(8u, std::thread::hardware_concurrency()));
+    std::vector<std::thread> pool;
+    for (unsigned k = 1; k < nth; ++k) pool.emplace_back(work);
+    work();
+    for (auto& th : pool) th.join();
+
+    double mb = 0;
+    for (size_t i = 0; i < dst.size(); ++i) { tensors_[names[i]] = dst[i]; mb += ggml_nbytes(dst[i]) / 1048576.0; }
+    double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
+    LA_LOG("vit q8: %zu tensors, %.0f MB (%s) in %.0f ms", dst.size(), mb,
+           ggml_backend_buft_name(ggml_backend_buffer_get_type(q8_buf_)), ms);
+    load_stats_set_vit_q8((int)dst.size(), mb);
 }
 
 }  // namespace la

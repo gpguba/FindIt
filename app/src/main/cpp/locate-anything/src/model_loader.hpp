@@ -76,6 +76,10 @@ private:
     ggml_context*        repack_ctx_ = nullptr;
     ggml_backend_buffer* repack_buf_ = nullptr;
     int repacked_ = 0;
+    // Find It (opt-in, LA_VIT_Q8): vision matmul weights converted to Q8_0.
+    void quantize_vit_q8();
+    ggml_context*        q8_ctx_ = nullptr;
+    ggml_backend_buffer* q8_buf_ = nullptr;
 public:
     int repacked_tensors() const { return repacked_; }
 };

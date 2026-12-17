@@ -17,6 +17,10 @@ with sync_playwright() as p:
     assert pg.is_disabled("#findBtn"), "Find should need a photo"
     pg.screenshot(path=str(out / "1-start.png"))
 
+    pg.click("#settingsBtn"); pg.wait_for_timeout(300)
+    pg.click("#profSw"); pg.wait_for_timeout(200)
+    assert "on" in pg.get_attribute("#profSw", "class")
+    pg.click("#sheetDone"); pg.wait_for_timeout(300)
     pg.click("#galBtn"); pg.wait_for_timeout(600)
     pg.fill("#q", "keys, wallet")
     pg.click("#findBtn"); pg.wait_for_timeout(2600)
@@ -25,6 +29,9 @@ with sync_playwright() as p:
     pg.wait_for_selector("#results:not([hidden])", timeout=15000)
     assert pg.inner_text("#resTitle") == "Found 2", pg.inner_text("#resTitle")
     assert pg.locator("#canvas .box").count() == 2
+    assert pg.locator("#timing .op").count() == 2, "op breakdown rows"
+    assert "GFLOP/s" in pg.inner_text("#timing")
+    assert "phone warm" in pg.inner_text("#timing") and "Parallel" in pg.inner_text("#timing")
     pg.screenshot(path=str(out / "3-results.png"), full_page=True)
 
     pg.click("#found .item >> nth=0"); pg.wait_for_timeout(500)

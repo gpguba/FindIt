@@ -56,6 +56,7 @@ void la_capi_control_reset(void){ la::control_reset(); }
 void la_capi_request_abort(void){ la::control_request_abort(); }
 int  la_capi_aborted(void){ return la::control_aborted() ? 1 : 0; }
 int  la_capi_stage(void){ return la::control_stage(); }
+void  la_capi_set_profile(int on){ la::profile_enable(on != 0); }
 char* la_capi_stats_json(void){ return dup_to_c(la::stats_json()); }
 char* la_capi_partial_json(la_ctx* c){
     if(!c) return nullptr;

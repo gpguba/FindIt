@@ -52,6 +52,14 @@ void load_stats_set(double load_ms, double repack_ms, int repacked_tensors, doub
 // JSON: {"ms":{"pre","vision","project","prefill","decode"},"patches",...,"load":{...}}
 std::string stats_json();
 
+// Find It: optional per-op profiling of the vision / project / prefill graphs.
+// When on, Backend::compute runs those graphs one node at a time and records
+// time and FLOPs per op kind ("MUL_MAT f32", "SOFT_MAX", ...) per stage.
+void profile_enable(bool on);
+bool profile_enabled();
+void profile_add(int stage, const char* key, double ms, double flops);
+void load_stats_set_vit_q8(int tensors, double mb);
+
 // ggml_abort_callback-compatible.
 bool control_abort_cb(void* data);
 

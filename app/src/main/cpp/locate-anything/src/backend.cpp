@@ -1,6 +1,9 @@
 #include "backend.hpp"
 #include "common.hpp"
 #include "la_control.hpp"
+#include <chrono>
+#include <cstring>
+#include <string>
 
 #include "ggml.h"
 #include "ggml-alloc.h"
@@ -197,6 +200,54 @@ void Backend::add_graph_root(ggml_tensor* t) {
     impl_->roots.push_back(t);
 }
 
+// Find It: run a graph one node at a time and record time + FLOPs per op kind.
+// Slower than a normal run (no cross-node overlap, a thread wake-up per node),
+// so it is only used when the app's "Detailed timing" setting is on.
+static double node_flops(const ggml_tensor* t) {
+    if (t->op == GGML_OP_MUL_MAT && t->src[0] && t->src[1])
+        return 2.0 * (double)t->src[0]->ne[0] * (double)ggml_nelements(t);
+    return 0.0;
+}
+static std::string node_key(const ggml_tensor* t) {
+    std::string k = ggml_op_desc(t);
+    if (t->op == GGML_OP_MUL_MAT && t->src[0]) {
+        k += " ";
+        k += ggml_type_name(t->src[0]->type);
+        if (t->src[0]->buffer) {
+            const char* bn = ggml_backend_buft_name(ggml_backend_buffer_get_type(t->src[0]->buffer));
+            if (bn && std::strcmp(bn, "CPU_REPACK") == 0) k += " repacked";
+        }
+        if (t->src[0]->ne[2] > 1) k += " attn";   // per-head batched: Q·K / scores·V
+        if (t->src[1] && t->src[1]->ne[1] == 1 && t->src[1]->ne[2] == 1) k += " x1";
+    }
+    return k;
+}
+static enum ggml_status compute_profiled(ggml_backend_t be, ggml_cgraph* gf, int stage) {
+    const int n = ggml_graph_n_nodes(gf);
+    // A reusable one-node graph (public API only).
+    ggml_init_params ip{ ggml_graph_overhead_custom(1, false), nullptr, true };
+    ggml_context* gctx = ggml_init(ip);
+    if (!gctx) return ggml_backend_graph_compute(be, gf);
+    ggml_cgraph* one = ggml_new_graph_custom(gctx, 1, false);
+    enum ggml_status result = GGML_STATUS_SUCCESS;
+    for (int i = 0; i < n; ++i) {
+        ggml_tensor* node = ggml_graph_node(gf, i);
+        if (ggml_is_empty(node) || node->op == GGML_OP_NONE || node->op == GGML_OP_VIEW ||
+            node->op == GGML_OP_RESHAPE || node->op == GGML_OP_PERMUTE || node->op == GGML_OP_TRANSPOSE) {
+            continue;   // no compute
+        }
+        ggml_graph_clear(one);
+        ggml_graph_add_node(one, node);
+        auto t0 = std::chrono::steady_clock::now();
+        enum ggml_status st = ggml_backend_graph_compute(be, one);
+        double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
+        if (st != GGML_STATUS_SUCCESS) { result = st; break; }
+        la::profile_add(stage, node_key(node).c_str(), ms, node_flops(node));
+    }
+    ggml_free(gctx);
+    return result;
+}
+
 bool Backend::compute(const std::function<ggml_tensor*(ggml_context*)>& build,
                       std::vector<float>& out) {
     if (!impl_ || !impl_->backend) {
@@ -321,9 +372,16 @@ bool Backend::compute(const std::function<ggml_tensor*(ggml_context*)>& build,
     }
     impl_->pending.clear();
 
-    enum ggml_status status = need_sched
-        ? ggml_backend_sched_graph_compute(impl_->sched, gf)
-        : ggml_backend_graph_compute(impl_->backend, gf);
+    enum ggml_status status;
+    const int prof_stage = la::control_stage();
+    if (!need_sched && la::profile_enabled() &&
+        (prof_stage == la::STAGE_VISION || prof_stage == la::STAGE_PROJECT || prof_stage == la::STAGE_PREFILL)) {
+        status = compute_profiled(impl_->backend, gf, prof_stage);   // Find It: per-op timing
+    } else {
+        status = need_sched
+            ? ggml_backend_sched_graph_compute(impl_->sched, gf)
+            : ggml_backend_graph_compute(impl_->backend, gf);
+    }
     if (status != GGML_STATUS_SUCCESS) {
         LA_LOG("Backend::compute: ggml_backend_graph_compute failed (status=%d)",
                (int)status);

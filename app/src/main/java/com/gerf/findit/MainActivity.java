@@ -85,6 +85,8 @@ public class MainActivity extends Activity {
     private static String ctxPath = null;
     private static int ctxThreads = 0;
     private static boolean ctxRepack = true;
+    private static boolean ctxVitQ8 = false;
+    private static int searchesSinceLoad = 0;
     private static volatile boolean running = false;
     private static volatile boolean warming = false;
 
@@ -292,6 +294,8 @@ public class MainActivity extends Activity {
             o.put("autoThreads", autoThreads());
             o.put("threads", prefs.getInt("threads", 0));
             o.put("repack", prefs.getBoolean("repack", true));
+            o.put("vitq8", prefs.getBoolean("vitq8", false));
+            o.put("profile", prefs.getBoolean("profile", false));
             StatFs sf = new StatFs(modelDir().getAbsolutePath());
             o.put("freeBytes", sf.getAvailableBytes());
             File m = activeModel();
@@ -550,12 +554,14 @@ public class MainActivity extends Activity {
         if (m == null) return "No model yet. Download one first.";
         int t = threads();
         boolean rp = prefs.getBoolean("repack", true);
-        if (ctx != 0 && m.getAbsolutePath().equals(ctxPath) && t == ctxThreads && rp == ctxRepack) return null;
+        boolean q8 = prefs.getBoolean("vitq8", false);
+        if (ctx != 0 && m.getAbsolutePath().equals(ctxPath) && t == ctxThreads && rp == ctxRepack && q8 == ctxVitQ8) return null;
         Native.ensureLoaded();
         if (ctx != 0) { Native.free(ctx); ctx = 0; ctxPath = null; }
-        long h = Native.load(m.getAbsolutePath(), t, rp);
+        long h = Native.load(m.getAbsolutePath(), t, rp, q8);
         if (h == 0) return Native.loadError();
-        ctx = h; ctxPath = m.getAbsolutePath(); ctxThreads = t; ctxRepack = rp;
+        ctx = h; ctxPath = m.getAbsolutePath(); ctxThreads = t; ctxRepack = rp; ctxVitQ8 = q8;
+        searchesSinceLoad = 0;
         return null;
     }
 
@@ -620,6 +626,11 @@ public class MainActivity extends Activity {
                     in.getPixels(px, 0, w, 0, 0, w, h);
                     if (in != src) in.recycle();
                     final long c = ctx;
+                    final boolean prof = prefs.getBoolean("profile", false);
+                    Native.setProfile(prof);
+                    final int thermal0 = thermal();
+                    final boolean firstAfterLoad = searchesSinceLoad == 0;
+                    searchesSinceLoad++;
                     tick = poller.scheduleWithFixedDelay(new Runnable() {
                         int lastStage = -2; String lastPartial = "";
                         @Override public void run() {
@@ -639,6 +650,11 @@ public class MainActivity extends Activity {
                     result = normalise(new JSONObject(out), w, h);
                     result.put("inputW", w);
                     result.put("inputH", h);
+                    JSONArray th = new JSONArray();
+                    th.put(thermal0); th.put(thermal());
+                    result.put("thermal", th);
+                    result.put("firstAfterLoad", firstAfterLoad);
+                    result.put("profiled", prof);
                 }
             } catch (Throwable e) {
                 err = "Something went wrong: " + e.getMessage();
@@ -695,6 +711,17 @@ public class MainActivity extends Activity {
         float s = Math.min(1f, (float) maxSide / Math.max(w, h));
         if (s >= 1f) return b;
         return Bitmap.createScaledBitmap(b, Math.max(1, Math.round(w * s)), Math.max(1, Math.round(h * s)), true);
+    }
+
+    /** PowerManager thermal status: 0 none, 1 light, 2 moderate, 3 severe, 4+ critical. -1 unknown. */
+    private int thermal() {
+        try {
+            if (Build.VERSION.SDK_INT >= 29) {
+                android.os.PowerManager pm = (android.os.PowerManager) getSystemService(POWER_SERVICE);
+                if (pm != null) return pm.getCurrentThermalStatus();
+            }
+        } catch (Exception ignored) { }
+        return -1;
     }
 
     private void buzz() {
@@ -871,6 +898,15 @@ public class MainActivity extends Activity {
             prefs.edit().putBoolean("repack", on).apply();
             pushState();
             ui.post(MainActivity.this::rewarm);
+        }
+        @JavascriptInterface public void setVitQ8(boolean on) {
+            prefs.edit().putBoolean("vitq8", on).apply();
+            pushState();
+            ui.post(MainActivity.this::rewarm);
+        }
+        @JavascriptInterface public void setProfile(boolean on) {
+            prefs.edit().putBoolean("profile", on).apply();
+            pushState();
         }
         @JavascriptInterface public void haptic() { buzz(); }
         @JavascriptInterface public void openLink(String which) {

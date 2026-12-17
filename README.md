@@ -34,10 +34,13 @@ Under each result, **Where the time went** splits the search into looking (visio
 encoder), reading (language model over the prompt and image tokens) and writing boxes,
 with token and pass counts.
 
-Settings: **Detail** 448 / 640 / 896 px (smaller is faster), **Decoding** Exact (one token
-per pass) or Parallel (a whole box per pass, with early stop), **Threads** (auto = the
+Settings: **Detail** 448 / 640 / 896 px (smaller is faster), **Decoding** Parallel (default:
+a whole box per pass, with early stop; on a 17-car photo 35 passes vs 99 for Exact) or Exact, **Threads** (auto = the
 phone's big cores), **Fast 4-bit kernels** (repacks the language-model weights for the
-CPU's int8 matrix instructions; same results, ~1.7 GB more RAM; q4_k model only).
+CPU's int8 matrix instructions; same results, ~1.7 GB more RAM; q4_k model only),
+**8-bit vision** (experimental: most vision-encoder weights converted to 8-bit at load),
+**Detailed timing** (times every op in the looking/reading steps and lists the biggest, with
+GFLOP/s). Each result also notes the phone's thermal state, since a hot phone throttles.
 
 ## Licences
 

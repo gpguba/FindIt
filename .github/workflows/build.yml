@@ -36,8 +36,9 @@ jobs:
           build-host/capi_smoke
           # Same code with ggml's repack kernels available (AVX2 on the runner):
           cmake -S tests/host -B build-native -DCMAKE_BUILD_TYPE=Release -DFINDIT_HOST_NATIVE=ON
-          cmake --build build-native -j4 --target test_repack
+          cmake --build build-native -j4 --target test_repack test_profile
           build-native/test_repack build-native/repack.gguf
+          build-native/test_profile
 
       - name: Pick NDK
         run: |

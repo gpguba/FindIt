@@ -44,6 +44,17 @@ static void write_fixture(const char* path) {
     add_q4k(g, c, "lm.blk.0.attn_q.weight", K, N_Q, rng);     // repack
     add_q4k(g, c, "lm.output.weight", K, N_OUT, rng);         // repack
     add_q4k(g, c, "mtp.something.weight", K, N_OTHER, rng);   // not an LM matmul weight: leave alone
+    {   // vision weights: wqkv (row 512) converts to q8_0 with LA_VIT_Q8; fc1 (row 4304-like, %32 != 0) never
+        std::normal_distribution<float> nd(0.f, 0.05f);
+        ggml_tensor* q = ggml_new_tensor_2d(c, GGML_TYPE_F32, K, 96);
+        ggml_set_name(q, "vit.blk.0.wqkv.weight");
+        for (int64_t i = 0; i < K * 96; ++i) ((float*)q->data)[i] = nd(rng);
+        gguf_add_tensor(g, q);
+        ggml_tensor* f = ggml_new_tensor_2d(c, GGML_TYPE_F32, 4304, 8);
+        ggml_set_name(f, "vit.blk.0.fc1.weight");
+        for (int64_t i = 0; i < 4304 * 8; ++i) ((float*)f->data)[i] = nd(rng);
+        gguf_add_tensor(g, f);
+    }
     ggml_tensor* b = ggml_new_tensor_1d(c, GGML_TYPE_F32, N_Q); // f32: leave alone
     ggml_set_name(b, "lm.blk.0.attn_q.bias");
     for (int i = 0; i < N_Q; ++i) ((float*)b->data)[i] = 0.01f * i;
@@ -108,6 +119,25 @@ int main(int argc, char** argv) {
             for (size_t i = 0; i < a.size(); ++i) { maxd = std::max(maxd, (double)std::fabs(a[i] - b[i])); maxv = std::max(maxv, (double)std::fabs(a[i])); }
             CHECK(maxd <= 1e-4 * maxv + 1e-5, "%s x %d cols: max diff %.2e (max |y| %.1f)", name, ncols, maxd, maxv);
         }
+    }
+    // ---- 8-bit vision (opt-in) ----
+    CHECK(rep.tensor("vit.blk.0.wqkv.weight")->type == GGML_TYPE_F32, "vision weights stay f32 by default");
+    setenv("LA_VIT_Q8", "1", 1);
+    la::ModelLoader q8;
+    CHECK(q8.load(path), "load with LA_VIT_Q8");
+    unsetenv("LA_VIT_Q8");
+    ggml_tensor* wq = q8.tensor("vit.blk.0.wqkv.weight");
+    CHECK(wq->type == GGML_TYPE_Q8_0 && wq->buffer, "wqkv converted to q8_0 (%s)", buft_name(wq));
+    CHECK(q8.tensor("vit.blk.0.fc1.weight")->type == GGML_TYPE_F32, "fc1 (row not a multiple of 32) stays f32");
+    for (int ncols : { 1, 7, 64 }) {
+        std::vector<float> x((size_t)K * ncols);
+        for (auto& v : x) v = nd(rng);
+        auto a = matmul(plain.tensor("vit.blk.0.wqkv.weight"), x, ncols);
+        auto b = matmul(wq, x, ncols);
+        double num = 0, den = 0;
+        for (size_t i = 0; i < a.size(); ++i) { num += (a[i] - b[i]) * (a[i] - b[i]); den += a[i] * a[i]; }
+        double rel = std::sqrt(num / den);
+        CHECK(rel < 0.01, "q8_0 vision matmul x %d cols: relative error %.4f vs f32", ncols, rel);
     }
     std::printf(fails ? "SOME FAILED\n" : "ALL PASSED\n");
     return fails ? 1 : 0;

@@ -22,6 +22,12 @@ Changes for running on a phone:
   `LA_NO_REPACK=1` turns it off. Only those tensors are moved, because they are only ever
   used as `ggml_mul_mat` src0, the one op the repacked layout supports.
 - **Prefetch** (`model_loader.cpp`): `madvise(MADV_WILLNEED)` on the mapping right after load.
+- **8-bit vision, opt-in** (`model_loader.*`, `quantize_vit_q8`, `LA_VIT_Q8=1`): vision
+  `wqkv`/`wo`/`fc0` and projector weights converted f32 → Q8_0 at load (repacked for i8mm
+  when available). `fc1` (rows of 4304, not a multiple of 32) stays f32. Changes results
+  slightly (~0.8% per matmul in the host test), hence opt-in.
+- **Per-op profiling, opt-in** (`backend.cpp` `compute_profiled`, `la_capi_set_profile`):
+  vision/project/prefill graphs run node by node, timed per op kind with FLOPs.
 - **Per-run stats** (`la_control.*`): stage durations and token counts, `la_capi_stats_json()`.
 - **Logging** (`common.hpp`): `LA_LOG` goes to logcat on Android.
 

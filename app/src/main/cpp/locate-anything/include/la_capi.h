@@ -31,6 +31,8 @@ int      la_capi_stage(void);   /* 0 idle, 1 preprocess, 2 vision, 3 project, 4 
 char*    la_capi_partial_json(la_ctx* ctx);
 /* Where the time went in the last run + model-load facts (malloc'd JSON). */
 char*    la_capi_stats_json(void);
+/* Per-op timing of the vision/project/prefill graphs (slower; off by default). */
+void     la_capi_set_profile(int on);
 #ifdef __cplusplus
 }
 #endif

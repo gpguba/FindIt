@@ -119,6 +119,8 @@
   .tleg { display: grid; grid-template-columns: auto 1fr auto; gap: 3px 8px; font-size: 12.5px; color: var(--dim); align-items: center; }
   .tleg .k { width: 9px; height: 9px; border-radius: 3px; }
   .tleg b { color: var(--text); font-weight: 600; font-variant-numeric: tabular-nums; text-align: right; }
+  .tleg .op { grid-column: 2 / 4; display: grid; grid-template-columns: 1fr auto auto; gap: 2px 10px; padding: 2px 0 6px 2px; font-size: 11.5px; }
+  .tleg .op span:nth-child(3n+2), .tleg .op span:nth-child(3n) { text-align: right; font-variant-numeric: tabular-nums; }
   .warnline { color: var(--accent); font-size: 12.5px; margin-top: 6px; }
   .tips { margin: 8px 0 0; padding-left: 18px; color: var(--dim); font-size: 13.5px; }
 
@@ -263,6 +265,9 @@
   <input type="range" id="thr" min="2" max="8" step="1">
   <div class="toggle"><button class="switch" id="repackSw" aria-label="Fast 4-bit kernels"></button><span class="muted small">Fast 4-bit kernels: re-lays the language model out for this CPU's int8 matrix instructions. Same results; uses about 1.7 GB more memory.</span></div>
 
+  <div class="toggle"><button class="switch" id="vitq8Sw" aria-label="8-bit vision"></button><span class="muted small"><b style="color:var(--text)">8-bit vision (experimental).</b> Runs most of the vision encoder in 8-bit integer maths instead of 32-bit. Should be faster; boxes may differ slightly. Try the same photo both ways.</span></div>
+  <div class="toggle"><button class="switch" id="profSw" aria-label="Detailed timing"></button><span class="muted small"><b style="color:var(--text)">Detailed timing.</b> Times every operation in the looking and reading steps and lists the biggest under the results. Makes searches a little slower.</span></div>
+
   <h4>Model</h4>
   <div id="disks"></div>
   <div class="row" style="flex-wrap:wrap">
@@ -299,11 +304,11 @@ const MODES = [
 ];
 const DETAILS = [ { v: 448, n: 'Quick', s: '448 px' }, { v: 640, n: 'Balanced', s: '640 px' }, { v: 896, n: 'Fine', s: '896 px' } ];
 const DECODES = [
-  { v: 1, n: 'Exact', s: 'one token', note: 'Writes each box one token at a time (about 6 passes of the language model per box). The reference output.' },
-  { v: 0, n: 'Parallel', s: 'whole boxes', note: 'Predicts a whole box per pass, falling back to one token at a time when unsure. Fewer passes, so it should be quicker on busy photos; compare the timing under the results.' },
+  { v: 0, n: 'Parallel', s: 'recommended', note: 'Predicts a whole box per pass, falling back to one token at a time when unsure. About 3 times fewer language-model passes than Exact.' },
+  { v: 1, n: 'Exact', s: 'one token', note: 'Writes each box one token at a time (about 6 passes per box). The reference output, but much slower on busy photos.' },
   { v: 2, n: 'Parallel+', s: 'no fallback', note: 'Whole boxes only, never one token at a time. Fastest, least careful.' },
 ];
-let cfg = { mode: store.get('mode', 'objects'), detail: store.get('detail', 640), decode: store.get('decode', 1) };
+let cfg = { mode: store.get('mode', 'objects'), detail: store.get('detail', 640), decode: store.get('decode', 0) };
 let S = {};              // native state
 let photo = null;        // {url, w, h}
 let dets = [];           // current boxes
@@ -492,10 +497,28 @@ function renderTiming(res) {
   const modeName = (DECODES.find((d) => d.v === st.mode) || {}).n || '';
   let h = '<div class="row small"><b style="flex:1">Where the time went</b><span class="muted">' + fmtS(total) + '</span></div>';
   h += '<div class="tbar">' + parts.map((p) => '<i style="width:' + (100 * (p[2] || 0) / total) + '%;background:' + TCOL[p[0]] + '"></i>').join('') + '</div>';
-  h += '<div class="tleg">' + parts.map((p) => '<span class="k" style="background:' + TCOL[p[0]] + '"></span><span>' + p[1] + (p[3] ? ' · ' + esc(p[3]) : '') + '</span><b>' + fmtS(p[2] || 0) + '</b>').join('') + '</div>';
+  const prof = st.prof || {};
+  const opRows = (stages) => {
+    let rows = [];
+    stages.forEach((k) => (prof[k] || []).forEach((r) => rows.push(r)));
+    if (!rows.length) return '';
+    const merged = {};
+    rows.forEach(([name, ms, gf]) => { const m = merged[name] || (merged[name] = [0, 0]); m[0] += ms; m[1] += gf; });
+    rows = Object.entries(merged).sort((a, b) => b[1][0] - a[1][0]).slice(0, 6);
+    return '<div class="op">' + rows.map(([name, [ms, gf]]) =>
+      '<span>' + esc(name) + '</span><span>' + fmtS(ms) + '</span><span>' + (gf > 0.5 && ms > 0 ? (gf / (ms / 1000)).toFixed(0) + ' GFLOP/s' : '') + '</span>').join('') + '</div>';
+  };
+  const opsFor = { vision: ['2'], prefill: ['3', '4'] };
+  h += '<div class="tleg">' + parts.map((p) => '<span class="k" style="background:' + TCOL[p[0]] + '"></span><span>' + p[1] + (p[3] ? ' · ' + esc(p[3]) : '') + '</span><b>' + fmtS(p[2] || 0) + '</b>' +
+    (opsFor[p[0]] ? opRows(opsFor[p[0]]) : '')).join('') + '</div>';
   const ld = st.load || {};
+  const TH = ['cool', 'warm', 'hot', 'very hot', 'critical', 'emergency', 'shutdown'];
+  const th = res.thermal || [];
+  const thTxt = th.length && th[0] >= 0 ? 'phone ' + (TH[th[0]] || th[0]) + (th[1] !== th[0] ? ' → ' + (TH[th[1]] || th[1]) : '') : '';
   h += '<div class="muted small" style="margin-top:8px">' + [modeName, res.threads ? res.threads + ' threads' : '', ld.repacked ? 'fast 4-bit kernels on' : 'fast 4-bit kernels off',
-    (S.model || '').replace('locate-anything-', '').replace('.gguf', '')].filter(Boolean).join(' · ') + '</div>';
+    ld.vitQ8 ? '8-bit vision' : '', (S.model || '').replace('locate-anything-', '').replace('.gguf', ''), thTxt,
+    res.firstAfterLoad ? 'first search after loading' : '', res.profiled ? 'detailed timing on' : ''].filter(Boolean).join(' · ') + '</div>';
+  if (th[1] >= 2) h += '<div class="warnline">The phone was hot, so it was probably slowing itself down. Timings will be lower once it cools.</div>';
   if (st.maxNew && st.genTokens >= st.maxNew) h += '<div class="warnline">Stopped at the ' + st.maxNew + '-token limit, so there may be more than it marked.</div>';
   el.innerHTML = h;
   el.hidden = false;
@@ -652,6 +675,8 @@ function renderSheet() {
   $('thrText').textContent = (cur ? cur + ' threads' : 'Auto: ' + auto + ' threads') + ' of ' + cores + ' cores';
   $('thrAuto').hidden = !cur;
   $('repackSw').classList.toggle('on', S.repack !== false);
+  $('vitq8Sw').classList.toggle('on', !!S.vitq8);
+  $('profSw').classList.toggle('on', !!S.profile);
   $('disks').innerHTML = (S.onDisk || []).length ? S.onDisk.map((f) =>
     '<div class="disk"><span class="nm">' + esc(f.name) + (f.name.endsWith('.part') ? '' : '') + '<br><span class="muted small">' + gb(f.bytes) + (f.name === S.model ? ' · in use' : '') + '</span></span>' +
     (f.name === S.model ? '' : '<button class="btn ghost" data-use="' + esc(f.name) + '">Use</button>') +
@@ -700,6 +725,8 @@ $('setupClose').onclick = () => { showSetup = false; render(); };
 $('thr').oninput = () => { const v = +$('thr').value; $('thrText').textContent = v + ' threads of ' + (S.cores || 8) + ' cores'; };
 $('thr').onchange = () => { A.setThreads(+$('thr').value); };
 $('repackSw').onclick = () => { A.setRepack(!S.repack); };
+$('vitq8Sw').onclick = () => { A.setVitQ8(!S.vitq8); };
+$('profSw').onclick = () => { A.setProfile(!S.profile); };
 $('thrAuto').onclick = () => { A.setThreads(0); };
 
 /* ---------------- native -> page ---------------- */
@@ -788,7 +815,7 @@ function makeSim() {
     { id: 'q8_0', file: 'locate-anything-q8_0.gguf', bytes: 6.26e9, note: 'Same boxes, largest' },
   ];
   const state = () => JSON.stringify({
-    cpu: { ok: true, dotprod: true, i8mm: true, fp16: true, bf16: true }, ramGB: 11.6, cores: 8, autoThreads: 8, threads: 0, repack: sim.repack !== false,
+    cpu: { ok: true, dotprod: true, i8mm: true, fp16: true, bf16: true }, ramGB: 11.6, cores: 8, autoThreads: 8, threads: 0, repack: sim.repack !== false, vitq8: !!sim.vitq8, profile: !!sim.profile,
     freeBytes: 182e9, model: sim.model, modelBytes: sim.model ? 4.72e9 : 0,
     onDisk: sim.model ? [{ name: sim.model, bytes: 4.72e9 }] : [], variants,
     downloading: !!sim.dl, importing: false, running: sim.running, ready: !!sim.model, warming: false, hasPhoto: true,
@@ -845,12 +872,14 @@ function makeSim() {
       const end = t + 900 * (wanted.length + 1);
       const n = wanted.length;
       const stats = { ms: { pre: 300, vision: 2200, project: 120, prefill: 2480, decode: 900 * (n + 1) }, patches: 1564, imgTokens: 391, promptTokens: 436,
-        genTokens: 7 * n + 1, steps: 7 * n, maxNew: 256, mode: 1, load: { ms: 0, repackMs: 3100, repacked: 253, repackedMB: 1771 } };
-      sim.timer = setTimeout(() => { sim.running = false; FIUI.onResult({ detections: wanted, ms: Date.now() - t0, cancelled: false, inputW: 640, inputH: 480, threads: 8, stats }); push(); }, end);
+        genTokens: 7 * n + 1, steps: 2 * n, maxNew: 256, mode: 0, load: { ms: 0, repackMs: 3100, repacked: 253, repackedMB: 1771, vitQ8: sim.vitq8 ? 83 : 0, vitQ8MB: sim.vitq8 ? 309 : 0 },
+        prof: sim.profile ? { 2: [['MUL_MAT f32', 1310, 1046, 108], ['SOFT_MAX', 380, 0, 27], ['CONT', 240, 0, 162], ['MUL_MAT f32 (attn)', 150, 216, 54], ['other', 120, 0, 400]],
+                              4: [['MUL_MAT q4_K repacked', 2100, 2150, 252], ['MUL_MAT f32', 210, 30, 72], ['other', 170, 0, 900]] } : {} };
+      sim.timer = setTimeout(() => { sim.running = false; FIUI.onResult({ detections: wanted, ms: Date.now() - t0, cancelled: false, inputW: 640, inputH: 480, threads: 8, stats, thermal: [1, 2], firstAfterLoad: false, profiled: !!sim.profile }); push(); }, end);
     },
     cancel() { sim.abort = true; clearTimeout(sim.timer); sim.running = false; FIUI.onResult({ detections: [], ms: 1200, cancelled: true }); push(); },
     share() { toast('(preview) would open the share sheet'); },
-    setThreads() {}, setRepack(v) { sim.repack = v; push(); }, haptic() {}, openLink(w) { toast('(preview) would open ' + w); },
+    setThreads() {}, setRepack(v) { sim.repack = v; push(); }, setVitQ8(v) { sim.vitq8 = v; push(); }, setProfile(v) { sim.profile = v; push(); }, haptic() {}, openLink(w) { toast('(preview) would open ' + w); },
   };
 }
 })();
