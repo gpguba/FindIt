@@ -47,7 +47,8 @@ final class LiveEngine {
             File det = new File(Bundles.dir(c, b), detName);
             detSession = env.createSession(det.getPath(), so);
             ClipTokenizer tok;
-            try (InputStream in = c.getAssets().open("clip_bpe_vocab.txt.gz")) { tok = new ClipTokenizer(in); }
+            // Gzipped vocab, named .bin because the Android build unpacks .gz assets.
+            try (InputStream in = c.getAssets().open("clip_bpe_vocab.bin")) { tok = new ClipTokenizer(in); }
             if (yoloe != null) yoloe.close();
             yoloe = new YoloeLive(env, textSession, detSession, tok);
             loadedDetector = detName;

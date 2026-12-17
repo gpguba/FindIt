@@ -201,12 +201,81 @@ assert best[0] > 0.9999, "rebuilt text encoder doesn't reproduce the TorchScript
 text_fp32 = os.path.join(OUT, "mobileclip2-text.onnx")
 torch.onnx.export(best[1], (dummy_tok,), text_fp32, input_names=["tokens"], output_names=["embeds"],
                   dynamic_axes={"tokens": {0: "n"}, "embeds": {0: "n"}}, opset_version=17, dynamo=False)
-from onnxruntime.quantization import QuantType, quantize_dynamic  # noqa: E402
+import onnx  # noqa: E402
+from onnx import helper, numpy_helper  # noqa: E402
+
+
+def weight_only_int8(src, dst):
+    """8-bit weights, fp32 maths. Dynamic int8 activations wreck CLIP text towers (a few
+    channels carry huge outliers), so only the stored weights shrink:
+      MatMul weights  -> int8, symmetric per output column; Cast + Mul back to fp32
+      token table     -> uint8 per tensor, Gather on the 8-bit table, then Cast/Sub/Mul the rows
+    Cast + Mul rather than DequantizeLinear: newer ONNX Runtimes fuse DequantizeLinear->MatMul
+    into MatMulNBits with 8-bit activations, which is the accuracy loss we're avoiding.
+    On constant inputs the runtime folds Cast + Mul back to fp32 weights at load."""
+    F = onnx.TensorProto.FLOAT
+    m = onnx.load(src)
+    g = m.graph
+    inits = {t.name: t for t in g.initializer}
+    users = {}
+    for n in g.node:
+        for i in n.input:
+            users[i] = users.get(i, 0) + 1
+    front, done = [], {"matmul": 0, "gather": 0}
+    for n in list(g.node):
+        if n.op_type == "MatMul" and n.input[1] in inits and users[n.input[1]] == 1:
+            t = inits.pop(n.input[1])
+            w = numpy_helper.to_array(t).astype(np.float32)
+            if w.ndim != 2 or w.size < 4096:
+                inits[t.name] = t
+                continue
+            sc = np.abs(w).max(axis=0) / 127.0
+            sc[sc == 0] = 1.0
+            q = np.clip(np.round(w / sc), -127, 127).astype(np.int8)
+            b = t.name
+            g.initializer.remove(t)
+            g.initializer.extend([numpy_helper.from_array(q, b + "_q8"),
+                                  numpy_helper.from_array(sc.astype(np.float32), b + "_scale")])
+            front.append(helper.make_node("Cast", [b + "_q8"], [b + "_f"], to=F, name=b + "_cast"))
+            front.append(helper.make_node("Mul", [b + "_f", b + "_scale"], [b + "_dq"], name=b + "_dq"))
+            n.input[1] = b + "_dq"
+            done["matmul"] += 1
+        elif n.op_type == "Gather" and n.input[0] in inits and users[n.input[0]] == 1:
+            t = inits[n.input[0]]
+            w = numpy_helper.to_array(t).astype(np.float32)
+            if w.ndim != 2 or w.size < 1_000_000:
+                continue
+            inits.pop(t.name)
+            lo, hi = float(min(w.min(), 0.0)), float(max(w.max(), 0.0))
+            sc = (hi - lo) / 255.0
+            zp = int(np.clip(round(-lo / sc), 0, 255))
+            q = np.clip(np.round(w / sc) + zp, 0, 255).astype(np.uint8)
+            b = t.name
+            g.initializer.remove(t)
+            g.initializer.extend([numpy_helper.from_array(q, b + "_u8"),
+                                  numpy_helper.from_array(np.array(sc, np.float32), b + "_scale"),
+                                  numpy_helper.from_array(np.array(zp, np.float32), b + "_zp")])
+            out = n.output[0]
+            n.input[0] = b + "_u8"
+            n.output[0] = out + "_u8"
+            idx = list(g.node).index(n)
+            for k, nd in enumerate([
+                    helper.make_node("Cast", [out + "_u8"], [out + "_f"], to=F, name=b + "_rows_cast"),
+                    helper.make_node("Sub", [out + "_f", b + "_zp"], [out + "_c"], name=b + "_rows_sub"),
+                    helper.make_node("Mul", [out + "_c", b + "_scale"], [out], name=b + "_rows_dq")]):
+                g.node.insert(idx + 1 + k, nd)
+            done["gather"] += 1
+    nodes = front + list(g.node)
+    del g.node[:]
+    g.node.extend(nodes)
+    onnx.checker.check_model(m)
+    onnx.save(m, dst)
+    print(f"weight-only int8: {done['matmul']} MatMul weights, {done['gather']} embedding table(s)")
+    assert done["matmul"] >= 48 and done["gather"] == 1, "expected 12 layers x 4 MatMuls + projection and one token table"
+
 
 text_int8 = os.path.join(OUT, "mobileclip2-text-int8.onnx")
-# MatMul weights and the 49408x512 token-embedding table (Gather) both go to 8-bit.
-quantize_dynamic(text_fp32, text_int8, weight_type=QuantType.QInt8, per_channel=True,
-                 op_types_to_quantize=["MatMul", "Gather"])
+weight_only_int8(text_fp32, text_int8)
 import onnxruntime as ort  # noqa: E402
 
 PROMPTS_TOK = ["cat", "remote", "red car", "a photo of KEYS!", "don't  stop", "Café 42nd st.", "3 dogs & 2 cats",
@@ -223,8 +292,7 @@ cos_fp = min(cos(a, b) for a, b in zip(ref_ts, e_fp))
 cos_q8 = min(cos(a, b) for a, b in zip(ref_ts, e_q8))
 print(f"text onnx fp32 vs torchscript min cos {cos_fp:.6f}; int8 {cos_q8:.4f}")
 assert cos_fp > 0.9999, "fp32 ONNX text encoder doesn't match TorchScript"
-assert cos_q8 > 0.98, "int8 text encoder too far from fp32"
-import onnx  # noqa: E402
+assert cos_q8 > 0.995, "int8 text encoder too far from fp32"
 from collections import Counter  # noqa: E402
 
 _m = onnx.load(text_int8)
@@ -234,6 +302,7 @@ for _t in _m.graph.initializer:
 _consts = sum(len(n.attribute[0].t.raw_data) for n in _m.graph.node if n.op_type == "Constant" and n.attribute and n.attribute[0].t.raw_data)
 print("int8 text encoder initializers by type (MB):", {k: round(v / 1e6, 1) for k, v in _by.items()},
       f"constants {_consts / 1e6:.1f} MB")
+print(f"text encoder file {os.path.getsize(text_int8) / 1e6:.1f} MB")
 assert os.path.getsize(text_int8) < 90e6, "text encoder weights weren't quantized"
 os.remove(text_fp32)
 

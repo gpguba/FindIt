@@ -70,6 +70,7 @@ public class LiveActivity extends Activity {
     private Size previewSize, analysisSize;
     private int sensorOrientation = 90;
     private boolean pageReady = false, torch = false, hasFlash = false;
+    private boolean askedPermission = false, opening = false;
     private volatile boolean paused = false, busy = false;
     private volatile List<String> prompts = Collections.emptyList();
     private volatile boolean promptsDirty = false;
@@ -204,12 +205,21 @@ public class LiveActivity extends Activity {
     /** Clockwise rotation that makes a back-camera frame upright on screen. */
     private int frameRotation() { return (sensorOrientation - displayRotationDegrees() + 360) % 360; }
 
-    private void startIfReady() {
+    private void startIfReady() { startIfReady(false); }
+
+    /** userAsked: the "Allow camera" button; otherwise only ask once per visit (no re-prompt loop). */
+    private void startIfReady(boolean userAsked) {
         if (!modelsReady()) { pushState(); return; }
         if (checkSelfPermission(Manifest.permission.CAMERA) != PackageManager.PERMISSION_GRANTED) {
-            requestPermissions(new String[]{Manifest.permission.CAMERA}, REQ_CAMERA);
+            if (userAsked || !askedPermission) {
+                askedPermission = true;
+                requestPermissions(new String[]{Manifest.permission.CAMERA}, REQ_CAMERA);
+            } else {
+                pushState();
+            }
             return;
         }
+        if (camera != null || opening) return;
         aiHandler.post(() -> {
             yoloe = LiveEngine.get(this, prefs.getBoolean("live_small", false));
             pushState();
@@ -242,7 +252,8 @@ public class LiveActivity extends Activity {
     private static boolean is43(Size s) { return s.getWidth() * 3 == s.getHeight() * 4; }
 
     private void openCamera() {
-        if (camera != null || camHandler == null) return;
+        if (camera != null || opening || camHandler == null) return;
+        opening = true;
         CameraManager cm = (CameraManager) getSystemService(Context.CAMERA_SERVICE);
         try {
             String id = null;
@@ -250,14 +261,14 @@ public class LiveActivity extends Activity {
                 Integer f = cm.getCameraCharacteristics(c).get(CameraCharacteristics.LENS_FACING);
                 if (f != null && f == CameraCharacteristics.LENS_FACING_BACK) { id = c; break; }
             }
-            if (id == null) { js("Live.onError('No back camera found')"); return; }
+            if (id == null) { opening = false; js("Live.onError('No back camera found')"); return; }
             CameraCharacteristics ch = cm.getCameraCharacteristics(id);
             Integer so = ch.get(CameraCharacteristics.SENSOR_ORIENTATION);
             sensorOrientation = so == null ? 90 : so;
             Boolean fl = ch.get(CameraCharacteristics.FLASH_INFO_AVAILABLE);
             hasFlash = fl != null && fl;
             StreamConfigurationMap map = ch.get(CameraCharacteristics.SCALER_STREAM_CONFIGURATION_MAP);
-            if (map == null) return;
+            if (map == null) { opening = false; return; }
             Size best = null, analysis = null;
             for (Size s : map.getOutputSizes(SurfaceTexture.class))
                 if (is43(s) && s.getWidth() <= 1920 && (best == null || s.getWidth() > best.getWidth())) best = s;
@@ -270,12 +281,13 @@ public class LiveActivity extends Activity {
             reader.setOnImageAvailableListener(this::onFrame, aiHandler);
             //noinspection MissingPermission
             cm.openCamera(id, new CameraDevice.StateCallback() {
-                @Override public void onOpened(CameraDevice d) { camera = d; startSession(); }
-                @Override public void onDisconnected(CameraDevice d) { d.close(); camera = null; }
-                @Override public void onError(CameraDevice d, int e) { d.close(); camera = null; js("Live.onError('Camera error " + e + "')"); }
+                @Override public void onOpened(CameraDevice d) { opening = false; camera = d; startSession(); }
+                @Override public void onDisconnected(CameraDevice d) { opening = false; d.close(); camera = null; }
+                @Override public void onError(CameraDevice d, int e) { opening = false; d.close(); camera = null; js("Live.onError('Camera error " + e + "')"); }
             }, camHandler);
             ui.post(() -> { configureTransform(); pushLayout(); pushState(); });
         } catch (CameraAccessException | SecurityException e) {
+            opening = false;
             js("Live.onError(" + JSONObject.quote("Can't open the camera: " + e.getMessage()) + ")");
         }
     }
@@ -317,6 +329,7 @@ public class LiveActivity extends Activity {
         try { if (session != null) session.close(); } catch (Exception ignored) { }
         session = null;
         if (camera != null) { camera.close(); camera = null; }
+        opening = false;
         if (reader != null) { reader.close(); reader = null; }
     }
 
@@ -426,7 +439,7 @@ public class LiveActivity extends Activity {
             ui.post(downloadTick);
         }
         @JavascriptInterface public void cancelDownload() { Bundles.cancel(LiveActivity.this, Bundles.LIVE); pushState(); }
-        @JavascriptInterface public void start() { ui.post(LiveActivity.this::startIfReady); }
+        @JavascriptInterface public void start() { ui.post(() -> startIfReady(true)); }
         @JavascriptInterface public void close() { ui.post(LiveActivity.this::finish); }
         @JavascriptInterface public String state() { return "{}"; }
     }
