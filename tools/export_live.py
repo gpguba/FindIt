@@ -176,7 +176,7 @@ class TextEncoder(torch.nn.Module):
         return out / out.norm(dim=-1, keepdim=True)
 
 
-dummy_tok = clip.tokenize(["a photo of a cat", "remote"], truncate=True)
+dummy_tok = clip.tokenize(["a photo of a cat", "remote"], truncate=True).long()   # int64 input in ONNX
 probe = clip.tokenize(["cat", "red car", "a photo of keys", "traffic light"], truncate=True)
 ts_out = enc(probe).float()
 best = None
@@ -236,6 +236,7 @@ ref = {"H": H, "W": W, "MAXC": MAXC, "conf": CONF, "nmsIou": NMS_IOU,
        "gt": GT, "models": {}}
 txt_raw = np.zeros((1, MAXC, 512), np.float32)
 txt_raw[0, :2] = s_q8.run(None, {"tokens": clip.tokenize(names).numpy().astype(np.int64)})[0]
+print("onnx text input:", s_q8.get_inputs()[0].type)
 
 
 class Wrap(torch.nn.Module):
