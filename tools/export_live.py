@@ -116,63 +116,74 @@ print(f"  ... {len(sd)} total")
 
 
 class TextEncoder(torch.nn.Module):
-    """Plain CLIP text transformer (open_clip layout) rebuilt from the TorchScript
-    weights, with attention written out so the ONNX exporter sees static ranks."""
+    """Plain CLIP text transformer (open_clip layout) rebuilt from the weights, with
+    attention written out so the ONNX exporter sees static ranks. All weights are
+    registered parameters (linear weights pre-transposed) so they export as
+    initializers that ONNX Runtime's quantizer can turn into int8."""
+
+    LINEAR = ("attn.in_proj_weight", "attn.out_proj.weight", "mlp.c_fc.weight", "mlp.c_proj.weight")
 
     def __init__(self, sd, quick_gelu=False):
         super().__init__()
         key = next(k for k in sd if k.endswith("token_embedding.weight"))
         p = key[: -len("token_embedding.weight")]
-        self.p, self.sd, self.quick = p, sd, quick_gelu
-        self.tok = torch.nn.Parameter(sd[p + "token_embedding.weight"])
-        self.pos = torch.nn.Parameter(sd[p + "positional_embedding"])
-        self.width = self.tok.shape[1]
+        self.quick = quick_gelu
+        self.prm = torch.nn.ParameterDict()
+        for k, v in sd.items():
+            if not k.startswith(p):
+                continue
+            name = k[len(p):]
+            if name.endswith(self.LINEAR):
+                v = v.t().contiguous()                       # [in, out] so x @ W
+            self.prm[name.replace(".", "__")] = torch.nn.Parameter(v.clone(), requires_grad=False)
+        if not self.has("text_projection"):          # newer open_clip: nn.Linear instead of a matrix
+            self.prm["text_projection"] = torch.nn.Parameter(sd[p + "text_projection.weight"].t().contiguous(), requires_grad=False)
+        self.width = self.w("token_embedding.weight").shape[1]
         self.layers = 0
-        while f"{p}transformer.resblocks.{self.layers}.ln_1.weight" in sd:
+        while f"transformer__resblocks__{self.layers}__ln_1__weight" in self.prm:
             self.layers += 1
         self.heads = max(1, self.width // 64)
-        tp = sd.get(p + "text_projection")
-        if tp is None:
-            tp = sd[p + "text_projection.weight"].t()
-        self.proj = torch.nn.Parameter(tp.contiguous())
         print(f"text encoder: prefix '{p}', width {self.width}, layers {self.layers}, heads {self.heads}, "
-              f"proj {tuple(self.proj.shape)}")
+              f"proj {tuple(self.w('text_projection').shape)}, {len(self.prm)} tensors")
 
     def w(self, name):
-        return self.sd[self.p + name]
+        return self.prm[name.replace(".", "__")]
+
+    def has(self, name):
+        return name.replace(".", "__") in self.prm
 
     def ln(self, x, name):
         return torch.nn.functional.layer_norm(x, (self.width,), self.w(name + ".weight"), self.w(name + ".bias"))
 
     def forward(self, tokens):
         n, ctx = tokens.shape
-        x = self.tok[tokens] + self.pos[:ctx]
+        x = self.w("token_embedding.weight")[tokens] + self.w("positional_embedding")[:ctx]
         mask = torch.full((ctx, ctx), float("-inf")).triu(1)
         hd = self.width // self.heads
         for i in range(self.layers):
             b = f"transformer.resblocks.{i}."
             h = self.ln(x, b + "ln_1")
-            qkv = h @ self.w(b + "attn.in_proj_weight").t() + self.w(b + "attn.in_proj_bias")
+            qkv = h @ self.w(b + "attn.in_proj_weight") + self.w(b + "attn.in_proj_bias")
             q, k, v = qkv.split(self.width, dim=-1)
             q = q.reshape(n, ctx, self.heads, hd).transpose(1, 2)
             k = k.reshape(n, ctx, self.heads, hd).transpose(1, 2)
             v = v.reshape(n, ctx, self.heads, hd).transpose(1, 2)
             att = (q @ k.transpose(-1, -2)) / (hd ** 0.5) + mask
             o = (att.softmax(-1) @ v).transpose(1, 2).reshape(n, ctx, self.width)
-            o = o @ self.w(b + "attn.out_proj.weight").t() + self.w(b + "attn.out_proj.bias")
-            if self.p + b + "ls_1.gamma" in self.sd:
+            o = o @ self.w(b + "attn.out_proj.weight") + self.w(b + "attn.out_proj.bias")
+            if self.has(b + "ls_1.gamma"):
                 o = o * self.w(b + "ls_1.gamma")
             x = x + o
             h = self.ln(x, b + "ln_2")
-            h = h @ self.w(b + "mlp.c_fc.weight").t() + self.w(b + "mlp.c_fc.bias")
+            h = h @ self.w(b + "mlp.c_fc.weight") + self.w(b + "mlp.c_fc.bias")
             h = h * torch.sigmoid(1.702 * h) if self.quick else torch.nn.functional.gelu(h)
-            h = h @ self.w(b + "mlp.c_proj.weight").t() + self.w(b + "mlp.c_proj.bias")
-            if self.p + b + "ls_2.gamma" in self.sd:
+            h = h @ self.w(b + "mlp.c_proj.weight") + self.w(b + "mlp.c_proj.bias")
+            if self.has(b + "ls_2.gamma"):
                 h = h * self.w(b + "ls_2.gamma")
             x = x + h
         x = self.ln(x, "ln_final")
         pooled = x[torch.arange(n), tokens.argmax(-1)]
-        out = pooled @ self.proj
+        out = pooled @ self.w("text_projection")
         return out / out.norm(dim=-1, keepdim=True)
 
 
@@ -213,6 +224,17 @@ cos_q8 = min(cos(a, b) for a, b in zip(ref_ts, e_q8))
 print(f"text onnx fp32 vs torchscript min cos {cos_fp:.6f}; int8 {cos_q8:.4f}")
 assert cos_fp > 0.9999, "fp32 ONNX text encoder doesn't match TorchScript"
 assert cos_q8 > 0.98, "int8 text encoder too far from fp32"
+import onnx  # noqa: E402
+from collections import Counter  # noqa: E402
+
+_m = onnx.load(text_int8)
+_by = Counter()
+for _t in _m.graph.initializer:
+    _by[onnx.helper.tensor_dtype_to_np_dtype(_t.data_type).name] += len(_t.raw_data) or 0
+_consts = sum(len(n.attribute[0].t.raw_data) for n in _m.graph.node if n.op_type == "Constant" and n.attribute and n.attribute[0].t.raw_data)
+print("int8 text encoder initializers by type (MB):", {k: round(v / 1e6, 1) for k, v in _by.items()},
+      f"constants {_consts / 1e6:.1f} MB")
+assert os.path.getsize(text_int8) < 90e6, "text encoder weights weren't quantized"
 os.remove(text_fp32)
 
 # ---------------------------------------------------------------- test image (COCO val2017 #39769: two cats, two remotes)
