@@ -1,0 +1,66 @@
+name: Build APK
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.9'
+
+      - name: Host tests (mmap loader, C API)
+        run: |
+          pip install --quiet gguf numpy
+          cmake -S tests/host -B build-host -DCMAKE_BUILD_TYPE=Release
+          cmake --build build-host -j4
+          python3 tests/host/make_fixture.py build-host/tiny.gguf
+          build-host/test_mmap_loader build-host/tiny.gguf
+          sh tests/host/test_truncated.sh build-host/tiny.gguf build-host/test_mmap_loader
+          build-host/capi_smoke
+
+      - name: Pick NDK
+        run: |
+          ls "$ANDROID_HOME/ndk" || true
+          NDK=$(ls "$ANDROID_HOME/ndk" 2>/dev/null | grep -E '^(27|28)\.' | sort -V | tail -1)
+          echo "Using NDK ${NDK:-default}"
+          echo "NDK_ARG=${NDK:+-PndkVersion=$NDK}" >> "$GITHUB_ENV"
+
+      - name: Build
+        run: gradle :app:assembleRelease --no-daemon --stacktrace $NDK_ARG
+
+      - name: Rename APK
+        run: |
+          cp app/build/outputs/apk/release/app-release.apk FindIt.apk
+          unzip -l FindIt.apk | grep -E '\.so$'
+          ls -la FindIt.apk
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: FindIt-apk
+          path: FindIt.apk
+
+      - name: Publish release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: v1.0.${{ github.run_number }}
+          name: Find It 1.0.${{ github.run_number }}
+          body: "Find anything in a photo by typing what you're looking for. Runs NVIDIA LocateAnything-3B on the phone via locate-anything.cpp. Install FindIt.apk on a 64-bit ARMv8.6 Android phone (2022+ flagship, 8 GB+ RAM); the app downloads the ~4.7 GB model on first run."
+          files: FindIt.apk
+          make_latest: true

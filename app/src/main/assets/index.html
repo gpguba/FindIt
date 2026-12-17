@@ -1,0 +1,818 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, viewport-fit=cover">
+<title>Find It</title>
+<style>
+  :root {
+    --bg: #0b0f14; --panel: #121821; --panel2: #18202b; --line: #243040;
+    --text: #e8edf4; --dim: #8b97a8; --accent: #ffc733; --accent-ink: #1a1400;
+    --bad: #ff6b6b; --ok: #5ad19a; --r: 14px;
+  }
+  * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+  html, body { margin: 0; background: var(--bg); color: var(--text);
+    font: 15px/1.4 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+  body { padding: 0 0 env(safe-area-inset-bottom); min-height: 100vh; }
+  button { font: inherit; color: inherit; border: 0; background: none; cursor: pointer; }
+  input, textarea { font: inherit; color: var(--text); }
+  .wrap { max-width: 640px; margin: 0 auto; padding: 12px 14px 28px; }
+
+  header { display: flex; align-items: center; gap: 10px; padding: 4px 0 12px; }
+  header h1 { font-size: 20px; margin: 0; letter-spacing: .2px; flex: 1; display: flex; align-items: center; gap: 8px; }
+  .logo { width: 26px; height: 26px; }
+  .chip { font-size: 12px; padding: 4px 9px; border-radius: 999px; background: var(--panel2); color: var(--dim); white-space: nowrap; }
+  .chip.ok { color: var(--ok); } .chip.warn { color: var(--accent); } .chip.bad { color: var(--bad); }
+  .icon-btn { width: 38px; height: 38px; border-radius: 12px; display: grid; place-items: center; background: var(--panel); }
+  .icon-btn svg { width: 20px; height: 20px; }
+
+  .card { background: var(--panel); border-radius: var(--r); padding: 16px; margin-bottom: 12px; }
+  .card h2 { margin: 0 0 6px; font-size: 17px; }
+  .muted { color: var(--dim); font-size: 13.5px; }
+  .small { font-size: 12.5px; }
+  .row { display: flex; align-items: center; gap: 10px; }
+  .spacer { flex: 1; }
+
+  .btn { display: inline-flex; align-items: center; justify-content: center; gap: 8px; padding: 12px 16px;
+    border-radius: 12px; background: var(--panel2); font-weight: 600; }
+  .btn.primary { background: var(--accent); color: var(--accent-ink); }
+  .btn.ghost { background: transparent; color: var(--dim); padding: 8px 10px; font-weight: 500; }
+  .btn.danger { color: var(--bad); }
+  .btn:disabled { opacity: .45; }
+  .btn.block { width: 100%; }
+  .btn svg { width: 18px; height: 18px; }
+
+  .variants { display: grid; gap: 8px; margin: 12px 0; }
+  .variant { display: flex; align-items: center; gap: 12px; padding: 12px; border-radius: 12px; background: var(--panel2); border: 1.5px solid transparent; text-align: left; }
+  .variant.sel { border-color: var(--accent); }
+  .variant .dot { width: 18px; height: 18px; border-radius: 50%; border: 2px solid var(--dim); flex: none; }
+  .variant.sel .dot { border-color: var(--accent); background: radial-gradient(var(--accent) 45%, transparent 50%); }
+  .variant b { display: block; }
+  .tag { font-size: 11px; padding: 2px 7px; border-radius: 999px; background: rgba(255,199,51,.15); color: var(--accent); margin-left: 6px; }
+
+  .toggle { display: flex; align-items: center; gap: 10px; padding: 8px 0; }
+  .switch { width: 44px; height: 26px; border-radius: 999px; background: var(--line); position: relative; flex: none; transition: background .15s; }
+  .switch::after { content: ""; position: absolute; left: 3px; top: 3px; width: 20px; height: 20px; border-radius: 50%; background: #fff; transition: transform .15s; }
+  .switch.on { background: var(--accent); }
+  .switch.on::after { transform: translateX(18px); }
+
+  .bar { height: 8px; border-radius: 999px; background: var(--panel2); overflow: hidden; margin: 10px 0 6px; }
+  .bar > i { display: block; height: 100%; width: 0; background: var(--accent); border-radius: 999px; transition: width .4s; }
+  .bar.indet > i { width: 35% !important; animation: slide 1.3s ease-in-out infinite; }
+  @keyframes slide { 0% { transform: translateX(-110%); } 100% { transform: translateX(300%); } }
+
+  .checks { display: grid; gap: 4px; margin-top: 10px; }
+  .check { display: flex; gap: 8px; font-size: 13px; color: var(--dim); }
+  .check .m { width: 16px; text-align: center; }
+  .check.good .m { color: var(--ok); } .check.bad .m { color: var(--bad); } .check.warn .m { color: var(--accent); }
+
+  /* photo */
+  .stage { position: relative; border-radius: var(--r); overflow: hidden; background: var(--panel); margin-bottom: 12px; }
+  .empty-photo { padding: 34px 18px; text-align: center; }
+  .empty-photo .big { width: 54px; height: 54px; margin: 0 auto 10px; opacity: .8; }
+  .empty-photo .row { justify-content: center; margin-top: 14px; flex-wrap: wrap; }
+  .viewport { position: relative; overflow: hidden; touch-action: manipulation; }
+  .canvas { position: relative; width: 100%; transform-origin: 0 0; transition: transform .35s cubic-bezier(.2,.8,.2,1); }
+  .canvas img { display: block; width: 100%; height: 100%; user-select: none; -webkit-user-drag: none; }
+  .box { position: absolute; border: 2.5px solid var(--c); border-radius: 4px; box-shadow: 0 0 0 1px rgba(0,0,0,.45), inset 0 0 0 1px rgba(0,0,0,.25); transition: opacity .2s; animation: pop .25s ease-out; }
+  @keyframes pop { from { transform: scale(1.12); opacity: 0; } to { transform: none; opacity: 1; } }
+  .box .lb { position: absolute; left: -2.5px; bottom: 100%; margin-bottom: 2px; background: var(--c); color: #0b0f14; font-size: 11.5px; font-weight: 700; padding: 1px 6px; border-radius: 4px; white-space: nowrap; max-width: 220px; overflow: hidden; text-overflow: ellipsis; }
+  .box.below .lb { bottom: auto; top: 100%; margin: 2px 0 0; }
+  .canvas.focus .box { opacity: .18; }
+  .canvas.focus .box.hl { opacity: 1; }
+  .photo-tools { position: absolute; right: 8px; top: 8px; display: flex; gap: 6px; z-index: 3; }
+  .photo-tools button { background: rgba(11,15,20,.72); backdrop-filter: blur(6px); width: 38px; height: 38px; border-radius: 12px; display: grid; place-items: center; }
+  .photo-tools svg { width: 19px; height: 19px; }
+  .scan { position: absolute; inset: 0; pointer-events: none; display: none; z-index: 2;
+    background: linear-gradient(180deg, transparent 0%, rgba(255,199,51,.0) 40%, rgba(255,199,51,.22) 50%, rgba(255,199,51,0) 60%, transparent 100%);
+    background-size: 100% 220%; animation: scan 2.2s linear infinite; }
+  .scan.on { display: block; }
+  @keyframes scan { from { background-position: 0 100%; } to { background-position: 0 -120%; } }
+  .loading-photo { padding: 60px 0; text-align: center; color: var(--dim); }
+
+  /* search */
+  .modes { display: flex; gap: 6px; overflow-x: auto; margin-bottom: 10px; scrollbar-width: none; }
+  .modes::-webkit-scrollbar { display: none; }
+  .mode { padding: 7px 12px; border-radius: 999px; background: var(--panel2); color: var(--dim); font-size: 13.5px; white-space: nowrap; }
+  .mode.sel { background: var(--accent); color: var(--accent-ink); font-weight: 600; }
+  .searchrow { display: flex; gap: 8px; }
+  .searchrow input { flex: 1; min-width: 0; background: var(--panel2); border: 1.5px solid transparent; border-radius: 12px; padding: 12px 14px; outline: none; }
+  .searchrow input:focus { border-color: var(--line); }
+  .searchrow input:disabled { opacity: .5; }
+  .hint { margin-top: 8px; }
+  .recent { display: flex; gap: 6px; flex-wrap: wrap; margin-top: 10px; }
+  .recent button { font-size: 12.5px; padding: 5px 10px; border-radius: 999px; background: var(--panel2); color: var(--dim); }
+
+  .progress .stepline { display: flex; align-items: center; gap: 8px; }
+  .progress .stepline b { flex: 1; }
+  .timer { font-variant-numeric: tabular-nums; color: var(--dim); font-size: 13px; }
+
+  .results h3 { margin: 0; font-size: 16px; }
+  .found { display: grid; gap: 6px; margin-top: 10px; }
+  .item { display: flex; align-items: center; gap: 10px; padding: 10px 12px; border-radius: 12px; background: var(--panel2); text-align: left; width: 100%; }
+  .item.hl { outline: 1.5px solid var(--c); }
+  .item .sw { width: 12px; height: 12px; border-radius: 4px; background: var(--c); flex: none; }
+  .item .n { color: var(--dim); font-size: 12.5px; }
+  .tips { margin: 8px 0 0; padding-left: 18px; color: var(--dim); font-size: 13.5px; }
+
+  /* sheet */
+  .scrim { position: fixed; inset: 0; background: rgba(0,0,0,.55); z-index: 20; display: none; }
+  .scrim.on { display: block; }
+  .sheet { position: fixed; left: 0; right: 0; bottom: 0; z-index: 21; background: var(--panel); border-radius: 20px 20px 0 0;
+    max-height: 88vh; overflow-y: auto; transform: translateY(105%); visibility: hidden; transition: transform .25s ease, visibility 0s .25s; padding: 8px 16px calc(24px + env(safe-area-inset-bottom)); }
+  .sheet.on { transform: none; visibility: visible; transition: transform .25s ease; }
+  .sheet .grab { width: 40px; height: 4px; border-radius: 4px; background: var(--line); margin: 6px auto 12px; }
+  .sheet h2 { font-size: 18px; margin: 4px 0 12px; }
+  .sheet h4 { margin: 18px 0 8px; font-size: 13px; text-transform: uppercase; letter-spacing: .6px; color: var(--dim); }
+  .seg { display: grid; grid-auto-flow: column; grid-auto-columns: 1fr; gap: 4px; background: var(--panel2); padding: 4px; border-radius: 12px; }
+  .seg button { padding: 9px 4px; border-radius: 9px; font-size: 13.5px; color: var(--dim); }
+  .seg button.sel { background: var(--bg); color: var(--text); font-weight: 600; }
+  .seg button small { display: block; font-size: 11px; color: var(--dim); font-weight: 400; }
+  input[type=range] { width: 100%; accent-color: var(--accent); }
+  .disk { display: flex; align-items: center; gap: 8px; padding: 10px 12px; background: var(--panel2); border-radius: 12px; margin-bottom: 6px; }
+  .disk .nm { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .linkish { padding: 0; color: var(--accent); text-decoration: underline; text-underline-offset: 2px; }
+
+  .toast { position: fixed; left: 50%; bottom: calc(24px + env(safe-area-inset-bottom)); transform: translateX(-50%) translateY(20px); opacity: 0;
+    background: #222c39; color: var(--text); padding: 10px 16px; border-radius: 12px; z-index: 40; transition: all .25s; max-width: 90vw; text-align: center; font-size: 14px; }
+  .toast.on { opacity: 1; transform: translateX(-50%); }
+  .toast.err { background: #3a1d22; color: #ffd6d6; }
+
+  #preview-bar { position: fixed; top: 0; left: 0; right: 0; z-index: 50; background: #2a2210; color: var(--accent); font-size: 12px; padding: 6px 10px; display: flex; gap: 6px; flex-wrap: wrap; align-items: center; }
+  #preview-bar button { background: rgba(255,199,51,.15); color: var(--accent); padding: 3px 8px; border-radius: 8px; font-size: 12px; }
+  body.preview .wrap { padding-top: 76px; }
+  [hidden] { display: none !important; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <h1>
+      <svg class="logo" viewBox="0 0 48 48" fill="none" stroke-linecap="round">
+        <path d="M6 14V6h8M34 6h8v8M6 34v8h8M42 34v8h-8" stroke="#ffc733" stroke-width="3.2"/>
+        <circle cx="21.5" cy="21.5" r="8" stroke="#e8edf4" stroke-width="3.2"/>
+        <path d="M27.5 27.5l7 7" stroke="#e8edf4" stroke-width="4"/>
+      </svg>
+      Find It
+    </h1>
+    <span id="status" class="chip">…</span>
+    <button class="icon-btn" id="settingsBtn" aria-label="Settings">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg>
+    </button>
+  </header>
+
+  <!-- one-time setup -->
+  <section class="card" id="setup" hidden>
+    <div class="row"><h2 style="flex:1">One-time setup</h2><button class="btn ghost" id="setupClose" hidden>Close</button></div>
+    <div class="muted">Find It runs NVIDIA's LocateAnything-3B on this phone, so photos never leave it. The model is a one-time download; after that it works offline.</div>
+    <div class="checks" id="checks"></div>
+    <div id="dlChoose">
+      <div class="variants" id="variants"></div>
+      <div class="toggle"><button class="switch" id="mobileSw" aria-label="Allow mobile data"></button><span class="muted">Allow mobile data (otherwise waits for Wi-Fi)</span></div>
+      <button class="btn primary block" id="dlBtn">Download model</button>
+      <div class="row" style="justify-content:center;margin-top:6px"><button class="btn ghost" id="importBtn">Already have the .gguf file? Import it</button></div>
+    </div>
+    <div id="dlProgress" hidden>
+      <div class="bar" id="dlBar"><i></i></div>
+      <div class="row small"><span id="dlText" class="muted"></span><span class="spacer"></span><span id="dlEta" class="muted"></span></div>
+      <div class="muted small" style="margin-top:6px">You can leave the app; the download continues in the background.</div>
+      <div class="row" style="justify-content:center;margin-top:8px"><button class="btn ghost danger" id="dlCancel">Cancel download</button></div>
+    </div>
+    <div class="muted small" style="margin-top:12px">Model weights are NVIDIA's, for non-commercial use only. <button class="linkish small" data-link="license">Licence</button></div>
+  </section>
+
+  <!-- photo -->
+  <section class="stage" id="stage">
+    <div class="empty-photo" id="emptyPhoto">
+      <svg class="big" viewBox="0 0 48 48" fill="none" stroke="#8b97a8" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><rect x="5" y="10" width="38" height="30" rx="5"/><circle cx="24" cy="25" r="8"/><path d="M17 10l3-4h8l3 4"/></svg>
+      <div><b>Snap or pick a photo</b></div>
+      <div class="muted">Then type what you're looking for.</div>
+      <div class="row">
+        <button class="btn primary" id="camBtn"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 7h3l2-3h6l2 3h3a1 1 0 0 1 1 1v11a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V8a1 1 0 0 1 1-1z"/><circle cx="12" cy="13" r="4"/></svg>Take photo</button>
+        <button class="btn" id="galBtn"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="3"/><circle cx="9" cy="9" r="2"/><path d="M21 15l-5-5L5 21"/></svg>Choose photo</button>
+      </div>
+    </div>
+    <div class="loading-photo" id="loadingPhoto" hidden>Opening photo…</div>
+    <div class="viewport" id="viewport" hidden>
+      <div class="canvas" id="canvas"><img id="photo" alt=""></div>
+      <div class="scan" id="scan"></div>
+      <div class="photo-tools">
+        <button id="zoomOut" hidden aria-label="Show whole photo"><svg viewBox="0 0 24 24" fill="none" stroke="#e8edf4" stroke-width="2" stroke-linecap="round"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/></svg></button>
+        <button id="camBtn2" aria-label="Take another photo"><svg viewBox="0 0 24 24" fill="none" stroke="#e8edf4" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 7h3l2-3h6l2 3h3a1 1 0 0 1 1 1v11a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V8a1 1 0 0 1 1-1z"/><circle cx="12" cy="13" r="4"/></svg></button>
+        <button id="galBtn2" aria-label="Choose another photo"><svg viewBox="0 0 24 24" fill="none" stroke="#e8edf4" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="3"/><circle cx="9" cy="9" r="2"/><path d="M21 15l-5-5L5 21"/></svg></button>
+      </div>
+    </div>
+  </section>
+
+  <!-- search -->
+  <section class="card" id="search">
+    <div class="modes" id="modes"></div>
+    <form class="searchrow" id="form" autocomplete="off">
+      <input id="q" enterkeyhint="search" placeholder="keys, wallet, glasses">
+      <button class="btn primary" id="findBtn" type="submit">Find</button>
+    </form>
+    <div class="muted small hint" id="hint"></div>
+    <div class="recent" id="recent"></div>
+  </section>
+
+  <!-- running -->
+  <section class="card progress" id="progress" hidden>
+    <div class="stepline"><b id="stepText">Starting…</b><span class="timer" id="timer">0.0 s</span></div>
+    <div class="bar" id="runBar"><i></i></div>
+    <div class="row"><span class="muted small" id="stepSub"></span><span class="spacer"></span><button class="btn ghost danger" id="cancelBtn">Cancel</button></div>
+  </section>
+
+  <!-- results -->
+  <section class="card results" id="results" hidden>
+    <div class="row"><h3 id="resTitle"></h3><span class="spacer"></span>
+      <button class="btn ghost" id="shareBtn"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="18" cy="5" r="3"/><circle cx="6" cy="12" r="3"/><circle cx="18" cy="19" r="3"/><path d="M8.6 13.5l6.8 4M15.4 6.5l-6.8 4"/></svg>Share</button></div>
+    <div class="muted small" id="resSub"></div>
+    <div class="found" id="found"></div>
+    <ul class="tips" id="tips" hidden>
+      <li>Try a simpler word ("bag" rather than "my old backpack").</li>
+      <li>Switch to <b>One thing</b> and describe it ("the blue mug on the shelf").</li>
+      <li>Small things: set Detail to <b>Fine</b> in settings.</li>
+    </ul>
+  </section>
+</div>
+
+<!-- settings -->
+<div class="scrim" id="scrim"></div>
+<div class="sheet" id="sheet" role="dialog" aria-label="Settings">
+  <div class="grab"></div>
+  <div class="row"><h2 style="flex:1">Settings</h2><button class="btn ghost" id="sheetDone">Done</button></div>
+
+  <h4>Detail</h4>
+  <div class="seg" id="detailSeg"></div>
+  <div class="muted small" style="margin-top:6px">Higher detail finds smaller things but takes longer.</div>
+
+  <h4>Decoding</h4>
+  <div class="seg" id="decodeSeg"></div>
+  <div class="muted small" style="margin-top:6px" id="decodeNote"></div>
+
+  <h4>Threads</h4>
+  <div class="row"><span id="thrText"></span><span class="spacer"></span><button class="btn ghost" id="thrAuto">Auto</button></div>
+  <input type="range" id="thr" min="2" max="8" step="1">
+
+  <h4>Model</h4>
+  <div id="disks"></div>
+  <div class="row" style="flex-wrap:wrap">
+    <button class="btn" id="moreModels">Download another</button>
+    <button class="btn ghost" id="importBtn2">Import .gguf</button>
+  </div>
+
+  <h4>About</h4>
+  <div class="muted small">Find It runs <button class="linkish small" data-link="engine">locate-anything.cpp</button> (MIT) with NVIDIA's LocateAnything-3B weights (<button class="linkish small" data-link="license">non-commercial licence</button>). Everything happens on the phone; the only network use is the model download. <button class="linkish small" data-link="app">Source</button></div>
+  <div class="muted small" style="margin-top:8px" id="about"></div>
+</div>
+
+<div class="toast" id="toast"></div>
+
+<script>
+(() => {
+'use strict';
+const $ = (id) => document.getElementById(id);
+const store = {
+  get(k, d) { try { const v = localStorage.getItem('fi.' + k); return v == null ? d : JSON.parse(v); } catch (e) { return d; } },
+  set(k, v) { try { localStorage.setItem('fi.' + k, JSON.stringify(v)); } catch (e) {} },
+};
+
+/* ---------------- bridge (real or simulated) ---------------- */
+const preview = typeof window.FIAndroid === 'undefined';
+const A = preview ? makeSim() : window.FIAndroid;
+
+/* ---------------- settings ---------------- */
+const MODES = [
+  { id: 'objects', name: 'Objects', ph: 'keys, wallet, glasses', hint: 'Separate several things with commas.' },
+  { id: 'one', name: 'One thing', ph: 'the red mug on the left', hint: 'Describe one thing; it marks the best match.' },
+  { id: 'text', name: 'Text', ph: 'the word EXIT', hint: 'Finds the words you type, e.g. a name on a sign.' },
+  { id: 'alltext', name: 'All text', ph: 'Marks every piece of text', hint: 'Boxes every line of text in the photo.' },
+];
+const DETAILS = [ { v: 448, n: 'Quick', s: '448 px' }, { v: 640, n: 'Balanced', s: '640 px' }, { v: 896, n: 'Fine', s: '896 px' } ];
+const DECODES = [
+  { v: 1, n: 'Exact', s: 'recommended', note: 'Writes boxes one step at a time. Fastest on a phone CPU, and the reference output.' },
+  { v: 0, n: 'Parallel', s: 'hybrid', note: 'Parallel box decoding. Built for GPUs; on a phone it is usually slower, but can win on very busy photos.' },
+  { v: 2, n: 'Parallel+', s: 'fast', note: 'Parallel decoding with no step-by-step fallback.' },
+];
+let cfg = { mode: store.get('mode', 'objects'), detail: store.get('detail', 640), decode: store.get('decode', 1) };
+let S = {};              // native state
+let photo = null;        // {url, w, h}
+let dets = [];           // current boxes
+let lastQuery = '';
+let lastMode = 'objects';
+let runStart = 0, stage = 0, stageStart = 0, stageTimes = {}, timerId = 0;
+let focusIdx = -1;
+
+const PALETTE = ['#ffc733', '#4fd1ff', '#ff6bcb', '#7cf29a', '#ff8a3d', '#b69cff', '#ff5d5d', '#3df5d6'];
+const colorFor = (() => { const m = new Map(); return (label) => { if (!m.has(label)) m.set(label, PALETTE[m.size % PALETTE.length]); return m.get(label); }; })();
+
+/* ---------------- helpers ---------------- */
+function gb(b) { return (b / 1e9).toFixed(b >= 1e10 ? 0 : 1) + ' GB'; }
+function esc(s) { return String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c])); }
+let toastT = 0;
+function toast(msg, err) {
+  const t = $('toast'); t.textContent = msg; t.className = 'toast on' + (err ? ' err' : '');
+  clearTimeout(toastT); toastT = setTimeout(() => { t.className = 'toast' + (err ? ' err' : ''); }, err ? 4200 : 2200);
+}
+
+/* ---------------- prompt building (upstream LocateAnything task templates) ---------------- */
+function buildPrompt(mode, text) {
+  text = text.trim().replace(/[.\s]+$/, '');
+  if (mode === 'alltext') return 'Detect all the text in box format.';
+  if (mode === 'one') return 'Locate a single instance that matches the following description: ' + text + '.';
+  if (mode === 'text') return 'Please locate the text referred as ' + text + '.';
+  const items = text.split(/\s*[,;\n]\s*/).map((s) => s.trim()).filter(Boolean);
+  if (items.length === 1 && items[0].split(/\s+/).length >= 3)
+    return 'Locate all the instances that match the following description: ' + items[0] + '.';
+  return 'Locate all the instances that matches the following description: ' + items.join('</c>') + '.';
+}
+
+/* Drop the parallel decoder's repeated-box tail and degenerate slivers. */
+function cleanBoxes(list, fallbackLabel) {
+  const out = [];
+  const iou = (a, b) => {
+    const x1 = Math.max(a[0], b[0]), y1 = Math.max(a[1], b[1]), x2 = Math.min(a[2], b[2]), y2 = Math.min(a[3], b[3]);
+    const i = Math.max(0, x2 - x1) * Math.max(0, y2 - y1);
+    const u = (a[2] - a[0]) * (a[3] - a[1]) + (b[2] - b[0]) * (b[3] - b[1]) - i;
+    return u > 0 ? i / u : 0;
+  };
+  for (const d of list || []) {
+    let b = d.box.slice();
+    if (b[2] < b[0]) [b[0], b[2]] = [b[2], b[0]];
+    if (b[3] < b[1]) [b[1], b[3]] = [b[3], b[1]];
+    if (b[2] - b[0] < 0.004 || b[3] - b[1] < 0.004) continue;
+    const label = (d.label || '').trim() || fallbackLabel;
+    if (out.some((o) => o.label === label && iou(o.box, b) > 0.9)) continue;
+    out.push({ label, box: b });
+  }
+  return out;
+}
+
+/* ---------------- rendering ---------------- */
+function renderStatus() {
+  const st = $('status');
+  const cpuOk = !S.cpu || S.cpu.ok;
+  if (!cpuOk) { st.textContent = 'CPU not supported'; st.className = 'chip bad'; return; }
+  if (S.running) { st.textContent = 'Searching'; st.className = 'chip warn'; return; }
+  if (S.downloading) { st.textContent = 'Downloading'; st.className = 'chip warn'; return; }
+  if (S.importing) { st.textContent = 'Importing'; st.className = 'chip warn'; return; }
+  if (!S.model) { st.textContent = 'No model'; st.className = 'chip'; return; }
+  if (S.warming) { st.textContent = 'Loading model'; st.className = 'chip warn'; return; }
+  st.textContent = 'Ready'; st.className = 'chip ok';
+}
+
+let showSetup = false;   // "Download another" re-opens setup while a model exists
+function renderSetup() {
+  const need = !S.model || showSetup;
+  $('setupClose').hidden = !S.model;
+  $('setup').hidden = !need;
+  if (!need) return;
+  const busy = S.downloading || S.importing;
+  $('dlChoose').hidden = busy;
+  $('dlProgress').hidden = !busy;
+  // device checks
+  const ram = S.ramGB || 0;
+  const lines = [];
+  const cpu = S.cpu || {};
+  lines.push(cpu.ok ? ['good', '✓', 'Processor supports the model (ARMv8.6)']
+                    : ['bad', '✕', 'This processor lacks ARMv8.6 instructions (needs dot product, int8 matmul, fp16, bf16). Find It can\'t run here.']);
+  lines.push(ram >= 11 ? ['good', '✓', ram + ' GB RAM']
+           : ram >= 7.5 ? ['warn', '!', ram + ' GB RAM: should work; close other big apps first']
+           : ['bad', '!', ram + ' GB RAM: probably too little for a 4.7 GB model']);
+  if (S.freeBytes != null) {
+    const sel = (S.variants || []).find((v) => v.id === selVariant) || { bytes: 4.72e9 };
+    lines.push(S.freeBytes > sel.bytes + 3e8 ? ['good', '✓', gb(S.freeBytes) + ' free storage'] : ['bad', '✕', 'Only ' + gb(S.freeBytes) + ' free; this model needs ' + gb(sel.bytes)]);
+  }
+  $('checks').innerHTML = lines.map(([c, m, t]) => '<div class="check ' + c + '"><span class="m">' + m + '</span><span>' + esc(t) + '</span></div>').join('');
+  // variants
+  $('variants').innerHTML = (S.variants || []).map((v) =>
+    '<button class="variant' + (v.id === selVariant ? ' sel' : '') + '" data-v="' + v.id + '"><span class="dot"></span><span><b>' + v.id.toUpperCase() + ' · ' + gb(v.bytes) +
+    (v.id === 'q4_k' ? '<span class="tag">recommended</span>' : '') + '</b><span class="muted small">' + esc(v.note) + '</span></span></button>').join('');
+  $('mobileSw').classList.toggle('on', mobileData);
+  $('dlBtn').disabled = !cpu.ok;
+  if (S.importing) { $('dlText').textContent = 'Importing…'; }
+}
+
+let selVariant = store.get('variant', 'q4_k');
+let mobileData = false;
+
+function renderModes() {
+  $('modes').innerHTML = MODES.map((m) => '<button class="mode' + (m.id === cfg.mode ? ' sel' : '') + '" data-m="' + m.id + '">' + m.name + '</button>').join('');
+  const m = MODES.find((x) => x.id === cfg.mode) || MODES[0];
+  $('q').placeholder = m.ph;
+  $('q').disabled = m.id === 'alltext' || !!S.running;
+  $('hint').textContent = m.hint;
+}
+
+function renderRecent() {
+  const r = store.get('recent', []).filter((x) => x.m === cfg.mode).slice(0, 6);
+  $('recent').innerHTML = r.map((x, i) => '<button data-r="' + i + '">' + esc(x.q) + '</button>').join('');
+}
+
+function renderFindBtn() {
+  const ready = S.model && (!S.cpu || S.cpu.ok);
+  $('findBtn').disabled = !!S.running || !ready || !photo;
+  $('search').style.opacity = ready ? 1 : .5;
+}
+
+function renderPhoto() {
+  $('emptyPhoto').hidden = !!photo;
+  $('viewport').hidden = !photo;
+  if (!photo) return;
+  const c = $('canvas');
+  c.style.aspectRatio = photo.w + ' / ' + photo.h;
+  if ($('photo').getAttribute('src') !== photo.url) $('photo').src = photo.url;
+}
+
+function renderBoxes() {
+  const c = $('canvas');
+  c.querySelectorAll('.box').forEach((n) => n.remove());
+  dets.forEach((d, i) => {
+    const [x1, y1, x2, y2] = d.box;
+    const el = document.createElement('div');
+    el.className = 'box' + (y1 < 0.06 ? ' below' : '') + (i === focusIdx ? ' hl' : '');
+    el.style.cssText = '--c:' + colorFor(d.label) + ';left:' + (x1 * 100) + '%;top:' + (y1 * 100) + '%;width:' + ((x2 - x1) * 100) + '%;height:' + ((y2 - y1) * 100) + '%';
+    el.innerHTML = '<span class="lb">' + esc(d.label) + '</span>';
+    el.addEventListener('click', (e) => { e.stopPropagation(); focus(i); });
+    c.appendChild(el);
+  });
+  c.classList.toggle('focus', focusIdx >= 0);
+}
+
+function renderResults(res) {
+  const box = $('results');
+  box.hidden = false;
+  const n = dets.length;
+  const secs = ((res && res.ms) || 0) / 1000;
+  if (res && res.cancelled) {
+    $('resTitle').textContent = n ? 'Stopped: ' + n + ' found so far' : 'Stopped';
+  } else {
+    $('resTitle').textContent = n === 0 ? 'Nothing found' : n === 1 ? 'Found 1' : 'Found ' + n;
+  }
+  const counts = {};
+  dets.forEach((d) => { counts[d.label] = (counts[d.label] || 0) + 1; });
+  const parts = Object.keys(counts).map((k) => k + (counts[k] > 1 ? ' × ' + counts[k] : ''));
+  $('resSub').textContent = (parts.length ? parts.join(', ') + ' · ' : '') + (secs ? secs.toFixed(1) + ' s' : '') +
+    (res && res.inputW ? ' · ' + res.inputW + '×' + res.inputH : '');
+  const seen = {};
+  $('found').innerHTML = dets.map((d, i) => {
+    seen[d.label] = (seen[d.label] || 0) + 1;
+    const pos = where(d.box);
+    return '<button class="item' + (i === focusIdx ? ' hl' : '') + '" data-i="' + i + '" style="--c:' + colorFor(d.label) + '"><span class="sw"></span><span style="flex:1">' + esc(d.label) +
+      (counts[d.label] > 1 ? ' <span class="n">#' + seen[d.label] + '</span>' : '') + '</span><span class="n">' + pos + '</span></button>';
+  }).join('');
+  $('tips').hidden = n > 0 || (res && res.cancelled);
+  $('shareBtn').hidden = n === 0;
+}
+
+function where(b) {
+  const cx = (b[0] + b[2]) / 2, cy = (b[1] + b[3]) / 2;
+  const v = cy < 0.33 ? 'top' : cy > 0.67 ? 'bottom' : 'middle';
+  const h = cx < 0.33 ? 'left' : cx > 0.67 ? 'right' : 'centre';
+  return v === 'middle' && h === 'centre' ? 'centre' : v === 'middle' ? h : h === 'centre' ? v : v + ' ' + h;
+}
+
+function render() {
+  renderStatus(); renderSetup(); renderModes(); renderFindBtn(); renderPhoto();
+}
+
+/* ---------------- zoom to a found box ---------------- */
+function focus(i) {
+  if (i === focusIdx) { unfocus(); return; }
+  focusIdx = i;
+  const vp = $('viewport'), c = $('canvas');
+  const W = vp.clientWidth, H = vp.clientHeight;
+  const [x1, y1, x2, y2] = dets[i].box;
+  const bw = (x2 - x1) * W, bh = (y2 - y1) * H;
+  const s = Math.max(1, Math.min(4, 0.55 * Math.min(W / Math.max(bw, 1), H / Math.max(bh, 1))));
+  const cx = (x1 + x2) / 2 * W, cy = (y1 + y2) / 2 * H;
+  let tx = W / 2 - cx * s, ty = H / 2 - cy * s;
+  tx = Math.min(0, Math.max(W - W * s, tx)); ty = Math.min(0, Math.max(H - H * s, ty));
+  c.style.transform = 'translate(' + tx + 'px,' + ty + 'px) scale(' + s + ')';
+  $('zoomOut').hidden = false;
+  renderBoxes(); renderResults(lastResult);
+  if (!preview) A.haptic();
+}
+function unfocus() {
+  focusIdx = -1;
+  $('canvas').style.transform = '';
+  $('zoomOut').hidden = true;
+  renderBoxes(); if (lastResult) renderResults(lastResult);
+}
+
+/* ---------------- running ---------------- */
+const STAGES = {
+  '-1': ['Loading the model', 'First search after opening the app'],
+  1: ['Preparing the photo', ''],
+  2: ['Looking at the photo', 'Vision encoder'],
+  3: ['Reading your request', 'Language model'],
+  4: ['Reading your request', 'Language model'],
+  5: ['Marking what it finds', 'Boxes appear as they are found'],
+  6: ['Finishing', ''],
+};
+function timingKey() { return cfg.detail + ':' + cfg.decode + ':' + (S.model || ''); }
+function estimate() {
+  const t = store.get('timing', {})[timingKey()];
+  return t || null;   // {1:ms,2:ms,4:ms,5:ms}
+}
+function tick() {
+  const el = (performance.now() - runStart) / 1000;
+  $('timer').textContent = el.toFixed(1) + ' s';
+  const est = estimate();
+  const bar = $('runBar');
+  if (!est || stage < 1) { bar.classList.add('indet'); return; }
+  bar.classList.remove('indet');
+  const order = [1, 2, 4, 5];
+  const total = order.reduce((a, k) => a + (est[k] || 0), 0) || 1;
+  let done = 0;
+  for (const k of order) {
+    const sk = stage === 3 ? 4 : stage;
+    if (k < sk) done += est[k] || 0;
+    else if (k === sk) { done += Math.min(est[k] || 0, performance.now() - stageStart); break; }
+  }
+  bar.firstElementChild.style.width = Math.min(97, 100 * done / total) + '%';
+}
+function setStage(s) {
+  const now = performance.now();
+  const prevKey = stage === 3 ? 4 : stage;
+  if (stage >= 1) stageTimes[prevKey] = (stageTimes[prevKey] || 0) + (now - stageStart);
+  stage = s; stageStart = now;
+  const t = STAGES[s] || ['Working…', ''];
+  $('stepText').textContent = t[0];
+  $('stepSub').textContent = t[1];
+}
+
+function startFind() {
+  if (S.running) return;
+  const m = cfg.mode;
+  const text = $('q').value.trim();
+  if (m !== 'alltext' && !text) { $('q').focus(); toast('Type what to look for'); return; }
+  if (!photo) { toast('Pick a photo first'); return; }
+  lastQuery = m === 'alltext' ? 'text' : text; lastMode = m;
+  if (m !== 'alltext') {
+    const r = store.get('recent', []).filter((x) => !(x.q.toLowerCase() === text.toLowerCase() && x.m === m));
+    r.unshift({ q: text, m }); store.set('recent', r.slice(0, 30));
+  }
+  $('q').blur();
+  dets = []; focusIdx = -1; lastResult = null;
+  $('canvas').style.transform = ''; $('zoomOut').hidden = true;
+  renderBoxes();
+  $('results').hidden = true;
+  $('progress').hidden = false;
+  $('scan').classList.add('on');
+  runStart = performance.now(); stage = 0; stageStart = runStart; stageTimes = {};
+  setStage(0); $('stepText').textContent = 'Starting…'; $('stepSub').textContent = '';
+  $('runBar').firstElementChild.style.width = '0';
+  clearInterval(timerId); timerId = setInterval(tick, 100);
+  S.running = true; render();
+  A.find(buildPrompt(m, text), cfg.decode, cfg.detail);
+}
+
+let lastResult = null;
+function finishRun(res) {
+  clearInterval(timerId);
+  $('progress').hidden = true;
+  $('scan').classList.remove('on');
+  if (res && !res.cancelled && !res.error && stage >= 1) {
+    setStage(6);
+    if (stageTimes[1] && stageTimes[2]) {
+      const all = store.get('timing', {}); all[timingKey()] = stageTimes; store.set('timing', all);
+    }
+  }
+}
+
+/* ---------------- share ---------------- */
+function share() {
+  const img = $('photo');
+  const W = img.naturalWidth, H = img.naturalHeight;
+  if (!W) return;
+  const cv = document.createElement('canvas'); cv.width = W; cv.height = H;
+  const g = cv.getContext('2d');
+  g.drawImage(img, 0, 0);
+  const lw = Math.max(3, Math.round(W / 300)), fs = Math.max(14, Math.round(W / 55));
+  g.font = '700 ' + fs + 'px system-ui, sans-serif'; g.textBaseline = 'top';
+  dets.forEach((d) => {
+    const c = colorFor(d.label);
+    const [x1, y1, x2, y2] = [d.box[0] * W, d.box[1] * H, d.box[2] * W, d.box[3] * H];
+    g.lineWidth = lw + 2; g.strokeStyle = 'rgba(0,0,0,.5)'; g.strokeRect(x1, y1, x2 - x1, y2 - y1);
+    g.lineWidth = lw; g.strokeStyle = c; g.strokeRect(x1, y1, x2 - x1, y2 - y1);
+    const tw = g.measureText(d.label).width + fs * 0.6, th = fs * 1.35;
+    const ly = y1 - th - 2 >= 0 ? y1 - th - 2 : y2 + 2;
+    g.fillStyle = c; g.fillRect(x1 - lw / 2, ly, tw, th);
+    g.fillStyle = '#0b0f14'; g.fillText(d.label, x1 - lw / 2 + fs * 0.3, ly + fs * 0.17);
+  });
+  const b64 = cv.toDataURL('image/jpeg', 0.9).split(',')[1];
+  A.share(b64);
+}
+
+/* ---------------- settings sheet ---------------- */
+function openSheet() { renderSheet(); $('scrim').classList.add('on'); $('sheet').classList.add('on'); }
+function closeSheet() { $('scrim').classList.remove('on'); $('sheet').classList.remove('on'); }
+function renderSheet() {
+  $('detailSeg').innerHTML = DETAILS.map((d) => '<button class="' + (d.v === cfg.detail ? 'sel' : '') + '" data-d="' + d.v + '">' + d.n + '<small>' + d.s + '</small></button>').join('');
+  $('decodeSeg').innerHTML = DECODES.map((d) => '<button class="' + (d.v === cfg.decode ? 'sel' : '') + '" data-c="' + d.v + '">' + d.n + '<small>' + d.s + '</small></button>').join('');
+  $('decodeNote').textContent = (DECODES.find((d) => d.v === cfg.decode) || DECODES[0]).note;
+  const cores = S.cores || 8, auto = S.autoThreads || 4, cur = S.threads || 0;
+  $('thr').max = Math.max(2, cores); $('thr').value = cur || auto;
+  $('thrText').textContent = (cur ? cur + ' threads' : 'Auto: ' + auto + ' threads') + ' of ' + cores + ' cores';
+  $('thrAuto').hidden = !cur;
+  $('disks').innerHTML = (S.onDisk || []).length ? S.onDisk.map((f) =>
+    '<div class="disk"><span class="nm">' + esc(f.name) + (f.name.endsWith('.part') ? '' : '') + '<br><span class="muted small">' + gb(f.bytes) + (f.name === S.model ? ' · in use' : '') + '</span></span>' +
+    (f.name === S.model ? '' : '<button class="btn ghost" data-use="' + esc(f.name) + '">Use</button>') +
+    '<button class="btn ghost danger" data-del="' + esc(f.name) + '">Delete</button></div>').join('') : '<div class="muted small">No model on the phone.</div>';
+  const cpu = S.cpu || {};
+  $('about').textContent = 'Device: ' + (S.ramGB || '?') + ' GB RAM, ' + cores + ' cores · CPU features: ' +
+    ['dotprod', 'i8mm', 'fp16', 'bf16'].map((k) => k + (cpu[k] ? ' ✓' : ' ✕')).join(', ');
+}
+
+/* ---------------- events ---------------- */
+document.addEventListener('click', (e) => {
+  const t = e.target.closest('button'); if (!t) return;
+  if (t.dataset.link) { A.openLink(t.dataset.link); return; }
+  if (t.dataset.m) { cfg.mode = t.dataset.m; store.set('mode', cfg.mode); renderModes(); renderRecent(); if (cfg.mode === 'alltext') $('q').value = ''; return; }
+  if (t.dataset.r != null) {
+    const r = store.get('recent', []).filter((x) => x.m === cfg.mode)[+t.dataset.r];
+    if (r) { $('q').value = r.q; startFind(); }
+    return;
+  }
+  if (t.dataset.v) { selVariant = t.dataset.v; store.set('variant', selVariant); renderSetup(); return; }
+  if (t.dataset.i != null) { focus(+t.dataset.i); return; }
+  if (t.dataset.d) { cfg.detail = +t.dataset.d; store.set('detail', cfg.detail); renderSheet(); return; }
+  if (t.dataset.c != null) { cfg.decode = +t.dataset.c; store.set('decode', cfg.decode); renderSheet(); return; }
+  if (t.dataset.use) { A.useModel(t.dataset.use); return; }
+  if (t.dataset.del) {
+    if (confirm('Delete ' + t.dataset.del + '? You would need to download it again.')) A.deleteModel(t.dataset.del);
+    return;
+  }
+});
+$('camBtn').onclick = $('camBtn2').onclick = () => A.takePhoto();
+$('galBtn').onclick = $('galBtn2').onclick = () => A.pickPhoto();
+$('form').onsubmit = (e) => { e.preventDefault(); startFind(); };
+$('cancelBtn').onclick = () => { A.cancel(); $('stepText').textContent = 'Stopping…'; };
+$('zoomOut').onclick = () => unfocus();
+$('canvas').addEventListener('click', () => { if (focusIdx >= 0) unfocus(); });
+$('shareBtn').onclick = share;
+$('settingsBtn').onclick = openSheet;
+$('scrim').onclick = closeSheet;
+$('sheetDone').onclick = closeSheet;
+$('dlBtn').onclick = () => A.download(selVariant, mobileData);
+$('dlCancel').onclick = () => { if (confirm('Cancel the download?')) A.cancelDownload(); };
+$('mobileSw').onclick = () => { mobileData = !mobileData; renderSetup(); };
+$('importBtn').onclick = $('importBtn2').onclick = () => { closeSheet(); A.importModel(); };
+$('moreModels').onclick = () => { closeSheet(); showSetup = true; render(); window.scrollTo({ top: 0, behavior: 'smooth' }); };
+$('setupClose').onclick = () => { showSetup = false; render(); };
+$('thr').oninput = () => { A.setThreads(+$('thr').value); };
+$('thrAuto').onclick = () => { A.setThreads(0); };
+
+/* ---------------- native -> page ---------------- */
+let dlLast = null;
+window.FIUI = {
+  onState(s) {
+    const wasBusy = S.downloading || S.importing;
+    S = s;
+    if (wasBusy && !s.downloading && !s.importing) { showSetup = false; dlLast = null; }
+    render();
+    if ($('sheet').classList.contains('on')) renderSheet();
+  },
+  onPhotoLoading() { $('loadingPhoto').hidden = false; $('emptyPhoto').hidden = true; $('viewport').hidden = true; },
+  onPhoto(p) {
+    photo = p; dets = []; focusIdx = -1; lastResult = null;
+    $('loadingPhoto').hidden = true; $('results').hidden = true;
+    $('canvas').style.transform = ''; $('zoomOut').hidden = true;
+    renderPhoto(); renderBoxes(); renderFindBtn();
+  },
+  onStage(s) { if (s !== stage) setStage(s); },
+  onPartial(r) {
+    dets = cleanBoxes(r.detections, lastQuery);
+    renderBoxes();
+    if (dets.length) $('stepSub').textContent = dets.length + ' found so far';
+  },
+  onResult(r) {
+    finishRun(r);
+    lastResult = r;
+    dets = cleanBoxes(r.detections, lastQuery);
+    renderBoxes(); renderResults(r);
+    S.running = false; render();
+    if (r.error) toast(r.error, true);
+    setTimeout(() => $('results').scrollIntoView({ behavior: 'smooth', block: 'nearest' }), 50);
+  },
+  onError(msg) {
+    if (!$('progress').hidden) { finishRun(null); }
+    $('loadingPhoto').hidden = true; renderPhoto();
+    toast(msg, true);
+  },
+  onDownload(d) {
+    $('dlProgress').hidden = false; $('dlChoose').hidden = true;
+    const total = d.total > 0 ? d.total : ((S.variants || []).find((v) => v.id === selVariant) || {}).bytes || 0;
+    const pct = total ? 100 * d.done / total : 0;
+    $('dlBar').classList.toggle('indet', !d.total || d.total <= 0);
+    $('dlBar').firstElementChild.style.width = pct.toFixed(1) + '%';
+    let speed = '';
+    const now = Date.now();
+    if (dlLast && now > dlLast.t && d.done >= dlLast.done) {
+      const bps = (d.done - dlLast.done) / ((now - dlLast.t) / 1000);
+      dlLast.bps = dlLast.bps ? dlLast.bps * 0.8 + bps * 0.2 : bps;
+      if (dlLast.bps > 1e4 && total) {
+        const left = (total - d.done) / dlLast.bps;
+        speed = (dlLast.bps / 1e6).toFixed(1) + ' MB/s · ' + (left > 3600 ? Math.round(left / 360) / 10 + ' h' : left > 90 ? Math.round(left / 60) + ' min' : Math.round(left) + ' s') + ' left';
+      }
+    }
+    dlLast = { t: now, done: d.done, bps: dlLast && dlLast.bps };
+    $('dlText').textContent = d.reason ? d.reason : gb(d.done) + ' of ' + (total ? gb(total) : '?') + ' (' + pct.toFixed(0) + '%)';
+    $('dlEta').textContent = d.reason ? gb(d.done) : speed;
+  },
+  onImport(done, total) {
+    $('dlProgress').hidden = false; $('dlChoose').hidden = true;
+    $('dlBar').classList.toggle('indet', !total);
+    $('dlBar').firstElementChild.style.width = total ? (100 * done / total).toFixed(1) + '%' : '0';
+    $('dlText').textContent = 'Importing ' + gb(done) + (total ? ' of ' + gb(total) : '');
+    $('dlEta').textContent = '';
+  },
+  toast(m) { toast(m); },
+  back() {
+    if ($('sheet').classList.contains('on')) { closeSheet(); return true; }
+    if (focusIdx >= 0) { unfocus(); return true; }
+    return false;
+  },
+};
+
+renderModes(); renderRecent();
+FIUI.onState(JSON.parse(A.state()));
+
+/* ---------------- desktop preview: simulated phone ---------------- */
+function makeSim() {
+  document.body.classList.add('preview');
+  const sim = { model: 'locate-anything-q4_k.gguf', dl: null, running: false, timer: 0, abort: false };
+  const variants = [
+    { id: 'q4_k', file: 'locate-anything-q4_k.gguf', bytes: 4.72e9, note: 'Smallest and fastest' },
+    { id: 'q5_k', file: 'locate-anything-q5_k.gguf', bytes: 5.10e9, note: 'Slightly sharper boxes' },
+    { id: 'q6_k', file: 'locate-anything-q6_k.gguf', bytes: 5.51e9, note: 'Same boxes as the full model' },
+    { id: 'q8_0', file: 'locate-anything-q8_0.gguf', bytes: 6.26e9, note: 'Same boxes, largest' },
+  ];
+  const state = () => JSON.stringify({
+    cpu: { ok: true, dotprod: true, i8mm: true, fp16: true, bf16: true }, ramGB: 11.6, cores: 8, autoThreads: 8, threads: 0,
+    freeBytes: 182e9, model: sim.model, modelBytes: sim.model ? 4.72e9 : 0,
+    onDisk: sim.model ? [{ name: sim.model, bytes: 4.72e9 }] : [], variants,
+    downloading: !!sim.dl, importing: false, running: sim.running, ready: !!sim.model, warming: false, hasPhoto: true,
+  });
+  const push = () => setTimeout(() => FIUI.onState(JSON.parse(state())), 0);
+  const scene = () => {   // a desk with things on it, drawn so the preview needs no files
+    const c = document.createElement('canvas'); c.width = 1200; c.height = 900; const g = c.getContext('2d');
+    const bg = g.createLinearGradient(0, 0, 0, 900); bg.addColorStop(0, '#6b5444'); bg.addColorStop(1, '#3b2c22'); g.fillStyle = bg; g.fillRect(0, 0, 1200, 900);
+    for (let i = 0; i < 40; i++) { g.strokeStyle = 'rgba(0,0,0,.06)'; g.lineWidth = 3; g.beginPath(); g.moveTo(0, i * 24); g.bezierCurveTo(400, i * 24 + 10, 800, i * 24 - 10, 1200, i * 24 + 5); g.stroke(); }
+    g.fillStyle = '#e9e4da'; g.fillRect(140, 120, 360, 470); g.fillStyle = '#c9c2b4'; for (let y = 170; y < 560; y += 34) g.fillRect(175, y, 290, 8);
+    g.fillStyle = '#2f6fdf'; g.beginPath(); g.ellipse(790, 300, 95, 95, 0, 0, 7); g.fill(); g.fillStyle = '#1d4aa3'; g.beginPath(); g.ellipse(790, 300, 68, 68, 0, 0, 7); g.fill();
+    g.strokeStyle = '#2f6fdf'; g.lineWidth = 22; g.beginPath(); g.arc(890, 300, 42, -1.2, 1.2); g.stroke();
+    g.fillStyle = '#c0c4c9'; g.beginPath(); g.ellipse(700, 640, 38, 38, 0, 0, 7); g.fill(); g.fillStyle = '#3b2c22'; g.beginPath(); g.ellipse(700, 640, 18, 18, 0, 0, 7); g.fill();
+    g.fillStyle = '#d3a648'; g.save(); g.translate(735, 655); g.rotate(0.5); g.fillRect(0, -10, 120, 20); g.fillRect(90, 10, 14, 18); g.fillRect(64, 10, 12, 14); g.restore();
+    g.fillStyle = '#151515'; g.save(); g.translate(980, 640); g.rotate(-0.25); g.fillRect(-120, -60, 240, 120); g.restore();
+    g.strokeStyle = '#222'; g.lineWidth = 10; g.beginPath(); g.ellipse(330, 740, 70, 42, 0, 0, 7); g.stroke(); g.beginPath(); g.ellipse(490, 740, 70, 42, 0, 0, 7); g.stroke(); g.beginPath(); g.moveTo(400, 735); g.lineTo(420, 735); g.stroke();
+    return c.toDataURL('image/jpeg', 0.9);
+  };
+  const answers = [
+    { label: 'keys', box: [0.555, 0.665, 0.7, 0.8] },
+    { label: 'mug', box: [0.578, 0.222, 0.785, 0.445] },
+    { label: 'wallet', box: [0.71, 0.6, 0.915, 0.83] },
+    { label: 'glasses', box: [0.21, 0.765, 0.47, 0.88] },
+  ];
+  const bar = document.createElement('div'); bar.id = 'preview-bar';
+  bar.innerHTML = 'Desktop preview (simulated phone): <button data-s="none">no model</button><button data-s="dl">downloading</button><button data-s="ready">ready</button><button data-s="photo">load sample photo</button>';
+  document.body.appendChild(bar);
+  bar.addEventListener('click', (e) => {
+    const s = e.target.dataset && e.target.dataset.s; if (!s) return;
+    if (s === 'none') { sim.model = null; sim.dl = null; push(); }
+    if (s === 'ready') { sim.model = 'locate-anything-q4_k.gguf'; sim.dl = null; push(); }
+    if (s === 'dl') { sim.model = null; sim.dl = { done: 1.93e9 }; push(); let k = 0; const t = setInterval(() => { if (!sim.dl) return clearInterval(t); sim.dl.done += 2.4e7; FIUI.onDownload({ done: sim.dl.done, total: 4.72e9, status: 'running', reason: '' }); if (++k > 400) clearInterval(t); }, 1000); FIUI.onDownload({ done: sim.dl.done, total: 4.72e9, status: 'running', reason: '' }); }
+    if (s === 'photo') FIUI.onPhoto({ url: scene(), w: 1200, h: 900 });
+  });
+  return {
+    state,
+    download() { bar.querySelector('[data-s=dl]').click(); },
+    cancelDownload() { sim.dl = null; push(); },
+    importModel() { toast('(preview) would open the file picker'); },
+    deleteModel() { sim.model = null; push(); },
+    useModel() {},
+    pickPhoto() { FIUI.onPhotoLoading(); setTimeout(() => FIUI.onPhoto({ url: scene(), w: 1200, h: 900 }), 300); },
+    takePhoto() { this.pickPhoto(); },
+    find(prompt) {
+      sim.running = true; sim.abort = false; push();
+      const wanted = /single instance/.test(prompt) ? answers.slice(1, 2)
+        : /text/i.test(prompt) ? []
+        : answers.filter((a) => prompt.toLowerCase().includes(a.label));
+      const plan = [[1, 300], [2, 2200], [4, 2600]];
+      let t = 0; const t0 = Date.now();
+      plan.forEach(([s, d]) => { setTimeout(() => { if (!sim.abort) FIUI.onStage(s); }, t); t += d; });
+      setTimeout(() => { if (!sim.abort) FIUI.onStage(5); }, t);
+      wanted.forEach((a, i) => setTimeout(() => { if (!sim.abort) FIUI.onPartial({ detections: wanted.slice(0, i + 1) }); }, t + 900 * (i + 1)));
+      const end = t + 900 * (wanted.length + 1);
+      sim.timer = setTimeout(() => { sim.running = false; FIUI.onResult({ detections: wanted, ms: Date.now() - t0, cancelled: false, inputW: 640, inputH: 480 }); push(); }, end);
+    },
+    cancel() { sim.abort = true; clearTimeout(sim.timer); sim.running = false; FIUI.onResult({ detections: [], ms: 1200, cancelled: true }); push(); },
+    share() { toast('(preview) would open the share sheet'); },
+    setThreads() {}, haptic() {}, openLink(w) { toast('(preview) would open ' + w); },
+  };
+}
+})();
+</script>
+</body>
+</html>

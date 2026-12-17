@@ -1,0 +1,70 @@
+plugins {
+    id 'com.android.application'
+}
+
+def runNumber = Integer.parseInt(System.getenv('GITHUB_RUN_NUMBER') ?: '1')
+
+android {
+    namespace 'com.gerf.findit'
+    compileSdk 34
+    ndkVersion (project.findProperty('ndkVersion') ?: '27.2.12479018')
+
+    defaultConfig {
+        applicationId 'com.gerf.findit'
+        minSdk 26
+        targetSdk 34
+        versionCode runNumber
+        versionName "1.0.${runNumber}"
+        ndk {
+            // The model needs a 64-bit ARMv8.6 phone; nothing else could run it.
+            abiFilters 'arm64-v8a'
+        }
+        externalNativeBuild {
+            cmake {
+                arguments '-DANDROID_STL=c++_static', '-DANDROID_SUPPORT_FLEXIBLE_PAGE_SIZES=ON'
+                cppFlags '-std=c++17'
+            }
+        }
+    }
+
+    externalNativeBuild {
+        cmake {
+            path 'src/main/cpp/CMakeLists.txt'
+            version '3.22.1'
+        }
+    }
+
+    // Fixed key kept in the repo so every build can install over the last one.
+    signingConfigs {
+        app {
+            storeFile file('findit.keystore')
+            storePassword 'android'
+            keyAlias 'findit'
+            keyPassword 'android'
+        }
+    }
+
+    buildTypes {
+        release {
+            minifyEnabled false
+            signingConfig signingConfigs.app
+        }
+        debug {
+            signingConfig signingConfigs.app
+        }
+    }
+
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+
+    packagingOptions {
+        jniLibs { useLegacyPackaging false }
+    }
+
+    lint {
+        checkReleaseBuilds false
+        abortOnError false
+    }
+}
