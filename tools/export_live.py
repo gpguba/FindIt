@@ -193,7 +193,9 @@ torch.onnx.export(best[1], (dummy_tok,), text_fp32, input_names=["tokens"], outp
 from onnxruntime.quantization import QuantType, quantize_dynamic  # noqa: E402
 
 text_int8 = os.path.join(OUT, "mobileclip2-text-int8.onnx")
-quantize_dynamic(text_fp32, text_int8, weight_type=QuantType.QInt8, per_channel=True)
+# MatMul weights and the 49408x512 token-embedding table (Gather) both go to 8-bit.
+quantize_dynamic(text_fp32, text_int8, weight_type=QuantType.QInt8, per_channel=True,
+                 op_types_to_quantize=["MatMul", "Gather"])
 import onnxruntime as ort  # noqa: E402
 
 PROMPTS_TOK = ["cat", "remote", "red car", "a photo of KEYS!", "don't  stop", "Café 42nd st.", "3 dogs & 2 cats",
