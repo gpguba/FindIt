@@ -415,6 +415,8 @@ public class LiveActivity extends Activity {
         try {
             List<Det> dets;
             synchronized (y) {   // the self-test photo check shares the model
+                // A frame queued before a Nano/Small switch: its model is closed now. Skip it.
+                if (y != yoloe) return;
                 if (promptsDirty) {
                     promptsDirty = false;
                     y.setPrompts(prompts);

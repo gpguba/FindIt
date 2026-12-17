@@ -30,6 +30,20 @@
       log('frames', { after: s, frames, boxes, lastStats });
     }
     log(frames >= 3 && !errors.length ? 'ok' : 'FAIL', 'camera frames analysed: ' + frames + ', errors: ' + errors.length);
+
+    // Switch Nano -> Small -> Nano while frames are in flight (closed-session crash, v1.0.15).
+    async function switchTo(small, label) {
+      const before = frames, t0 = Date.now();
+      A.setSmall(small);
+      while (Date.now() - t0 < 240000) {
+        await sleep(5000);
+        if (frames >= before + 2) break;
+      }
+      log(frames >= before + 2 && !errors.length ? 'ok' : 'FAIL',
+        label + ': ' + (frames - before) + ' frames after switching, errors: ' + errors.length + ', last: ' + JSON.stringify(lastStats));
+    }
+    await switchTo(true, 'Small');
+    await switchTo(false, 'back to Nano');
   } catch (e) {
     log('FAIL', String(e && e.stack || e));
   }
