@@ -72,5 +72,7 @@ android {
 dependencies {
     implementation project(':core')
     // ONNX Runtime for Live mode (YOLOE-26) and Florence-2.
-    implementation 'com.microsoft.onnxruntime:onnxruntime-android:1.20.0'
+    // 1.20's libonnxruntime4j_jni.so was 4 KB-aligned and won't load on 16 KB-page phones
+    // (onnxruntime PR #24947). Keep in step with core/build.gradle.
+    implementation 'com.microsoft.onnxruntime:onnxruntime-android:1.29.0'
 }

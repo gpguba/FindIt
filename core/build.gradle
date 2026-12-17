@@ -9,7 +9,7 @@ java {
     targetCompatibility = JavaVersion.VERSION_17
 }
 
-def ortVersion = '1.20.0'
+def ortVersion = '1.29.0'   // keep in step with app/build.gradle
 
 dependencies {
     // Android supplies these at runtime (onnxruntime-android, the platform's org.json).

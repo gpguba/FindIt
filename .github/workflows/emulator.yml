@@ -9,8 +9,12 @@ on:
     workflows: ["Build APK"]
     types: [completed]
 
+permissions:
+  contents: read
+  actions: read
+
 concurrency:
-  group: emulator
+  group: emulator-${{ github.event.workflow_run.head_sha || github.sha }}
   cancel-in-progress: true
 
 jobs:
@@ -28,7 +32,12 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release download --pattern FindIt.apk
+          # The APK from the build that triggered this run (or the latest release when run by hand).
+          if [ -n "${{ github.event.workflow_run.id }}" ]; then
+            gh run download ${{ github.event.workflow_run.id }} -n FindIt-apk
+          else
+            gh release download --pattern FindIt.apk
+          fi
           gh release download live-models-v1 --pattern coco-cats.rgb
           python3 - <<'PY'
           import struct

@@ -80,6 +80,16 @@ jobs:
         run: |
           cp app/build/outputs/apk/release/app-release.apk FindIt.apk
           unzip -l FindIt.apk | grep -E '\.so$'
+          # Every native library must load on 16 KB-page phones (Android 15+).
+          rm -rf so-check && mkdir so-check && unzip -q FindIt.apk 'lib/*' -d so-check
+          READELF=$(ls $ANDROID_NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-readelf 2>/dev/null || ls $ANDROID_HOME/ndk/*/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-readelf | tail -1)
+          bad=0
+          for f in so-check/lib/*/*.so; do
+            al=$($READELF -lW "$f" | awk '/LOAD/{print $NF}' | sort -u | tr '\n' ' ')
+            echo "$(basename $f): LOAD align $al"
+            for a in $al; do [ $((a)) -lt 16384 ] && bad=1; done
+          done
+          [ $bad -eq 0 ] || { echo "::error::a native library isn't 16 KB-aligned"; exit 1; }
           ls -la FindIt.apk
 
       - uses: actions/upload-artifact@v4
