@@ -91,8 +91,25 @@ tm = build_text_model("mobileclip2:b", device="cpu")
 import clip  # noqa: E402  (installed by ultralytics for the tokenizer)
 
 enc = tm.encoder.eval()
-sd = {k: v.float() for k, v in enc.state_dict().items()}
-print("TorchScript text encoder tensors:")
+# Ultralytics' mobileclip2_b.ts is traced and frozen (weights are graph constants, no
+# state dict) and its traced attention can't be converted to ONNX. Take the same
+# weights from Apple's MobileCLIP2-B release in open_clip format (timm on Hugging
+# Face), rebuild the text tower eagerly, and prove it matches the frozen model below.
+from huggingface_hub import hf_hub_download, list_repo_files  # noqa: E402
+
+repo = "timm/MobileCLIP2-B-OpenCLIP"
+files = list_repo_files(repo)
+print("hf files:", files)
+wfile = next(f for f in files if f.endswith(".safetensors")) if any(f.endswith(".safetensors") for f in files) \
+    else next(f for f in files if f.endswith(".bin"))
+wpath = hf_hub_download(repo, wfile)
+if wpath.endswith(".safetensors"):
+    from safetensors.torch import load_file  # noqa: E402
+    full = load_file(wpath)
+else:
+    full = torch.load(wpath, map_location="cpu", weights_only=True)
+sd = {k: v.float() for k, v in full.items() if not k.startswith("visual.")}
+print("open_clip text tensors:")
 for k, v in list(sd.items())[:40]:
     print(f"  {k} {tuple(v.shape)}")
 print(f"  ... {len(sd)} total")

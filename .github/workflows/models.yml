@@ -25,7 +25,7 @@ jobs:
         run: |
           pip install --quiet torch==2.8.0 torchvision==0.23.0 --index-url https://download.pytorch.org/whl/cpu
           pip install --quiet "ultralytics @ git+https://github.com/ultralytics/ultralytics@5f1619b757876c25a59fac976411113114cab6c3" \
-            "git+https://github.com/ultralytics/CLIP.git" onnx onnxruntime onnxslim pillow
+            "git+https://github.com/ultralytics/CLIP.git" onnx onnxruntime onnxslim pillow huggingface_hub safetensors
           python -c "import torch, ultralytics, onnxruntime; print(torch.__version__, ultralytics.__version__, onnxruntime.__version__)"
 
       - name: Export and check
