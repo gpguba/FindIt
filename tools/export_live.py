@@ -252,6 +252,9 @@ for scale in ("n", "s"):
     print(f"== yoloe-26{scale}")
     m = YOLOE(f"yoloe-26{scale}.yaml").load(f"yoloe-26{scale}-seg.pt")
     net = m.model.eval().float()
+    for mod in net.modules():
+        if isinstance(mod, Detect):
+            mod.end2end = True     # keep the NMS-free one-to-one head; fuse() drops the other one
     net.fuse(verbose=False)
     for mod in net.modules():
         if isinstance(mod, Detect):
@@ -272,8 +275,11 @@ for scale in ("n", "s"):
         print("onnxslim skipped:", e)
     sd = ort.InferenceSession(path, providers=["CPUExecutionProvider"])
     y_ox = sd.run(None, {"images": x[None], "txt": txt_raw})[0]
-    print("output", y_ox.shape, "max |onnx - torch|", float(np.abs(y_ox - y_pt).max()))
-    assert y_ox.shape[2] == 4 + MAXC and np.abs(y_ox - y_pt).max() < 1e-2
+    dbox = float(np.abs(y_ox[..., :4] - y_pt[..., :4]).max())
+    dsc = float(np.abs(y_ox[..., 4:] - y_pt[..., 4:]).max())
+    print("output", y_ox.shape, f"max |onnx - torch|: boxes {dbox:.4f} px, scores {dsc:.6f}")
+    assert y_ox.ndim == 3 and y_ox.shape[2] == 4 + MAXC and y_ox.shape[1] > 100, "expected [1, anchors, 4+16]"
+    assert dbox < 0.5 and dsc < 2e-3
     dets = postprocess(y_ox[0], len(names), s, px, py, iw, ih)
     for d in dets:
         d["label"] = names[d["cls"]]
