@@ -39,6 +39,7 @@ jobs:
             gh release download --pattern FindIt.apk
           fi
           gh release download live-models-v1 --pattern coco-cats.rgb
+          python3 -m pip install --quiet pillow
           python3 - <<'PY'
           import struct
           from PIL import Image
