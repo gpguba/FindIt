@@ -1,6 +1,7 @@
 /* Self-test, Live screen (see SelfTest.java and .github/workflows/emulator.yml).
    Checks the Live models on the test photo, then watches real camera frames. */
 (async () => {
+  const T = window.FITest, A = T.A;
   const log = (k, v) => console.log('SELFTEST ' + k + ' ' + (v === undefined ? '' : typeof v === 'string' ? v : JSON.stringify(v)));
   const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
   let frames = 0, boxes = 0, lastStats = null, errors = [];
@@ -21,8 +22,7 @@
     log('BEGIN', 'live');
     const photo = JSON.parse(A.selfTestPhoto('cat, remote') || '{}');
     log('PHOTO', photo);
-    $('q').value = 'person, cat, dog, chair, tv, couch, table, cup, plant';
-    A.setPrompts($('q').value);
+    T.setPrompts('person, cat, dog, chair, tv, couch, table, cup, plant');
     for (let s = 5; s <= 60; s += 5) {
       await sleep(5000);
       log('frames', { after: s, frames, boxes, lastStats });

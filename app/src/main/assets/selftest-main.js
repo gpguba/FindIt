@@ -2,9 +2,10 @@
    Drives the real UI code: downloads Florence-2 through the app, searches the test
    photo the way the Find button does, then downloads the Live models and opens Live. */
 (async () => {
+  const T = window.FITest, A = T.A;
   const log = (k, v) => console.log('SELFTEST ' + k + ' ' + (v === undefined ? '' : typeof v === 'string' ? v : JSON.stringify(v)));
   const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-  const st = () => JSON.parse(A.state());
+  const st = () => T.state();
   async function waitFor(what, f, ms) {
     const t0 = Date.now();
     let last = '';
@@ -32,19 +33,17 @@
   FIUI.onError = (m) => { orig.onError(m); log('onError', m); outcome = { ok: false, m }; };
 
   async function search(mode, text) {
-    cfg.mode = mode;
-    $('q').value = text;
     outcome = null;
     const t0 = Date.now();
-    startFind();
-    if (!(await waitFor('search ' + mode + ' "' + text + '"', () => outcome !== null || ('running ' + stage), 900000))) return;
+    T.search(mode, text);
+    if (!(await waitFor('search ' + mode + ' "' + text + '"', () => outcome !== null || ('running ' + T.stage()), 900000))) return;
     if (!outcome.ok) { log('FAIL', 'search ' + mode + ': ' + outcome.m); return; }
     const r = outcome.r;
     log('RESULT', {
       mode, text, wallMs: Date.now() - t0, ms: r.ms, engine: r.engine, raw: r.rawText,
       stats: r.stats && r.stats.ms, gen: r.stats && r.stats.genTokens,
       dets: (r.detections || []).map((d) => ({ l: d.label, b: (d.box || d.b || []).map((x) => Math.round(x * 1000) / 1000) })),
-      shown: dets.length,
+      shown: T.shown(),
     });
   }
 
@@ -53,9 +52,8 @@
     A.setEngine('florence');
     if (st().bundles.florence.state !== 'ready') A.bundle('florence', 'start', true);
     if (!(await waitFor('Florence-2 download', bundleWait('florence'), 1500000))) throw new Error('no Florence-2');
-    if (!(await waitFor('photo', () => st().hasPhoto && !!photo || 'no photo yet', 60000))) throw new Error('no photo');
-    render();
-    log('engineReady', engineReady());
+    if (!(await waitFor('photo', () => (st().hasPhoto && T.hasPhoto()) || 'no photo yet', 60000))) throw new Error('no photo');
+    log('engineReady', T.engineReady());
     await search('objects', 'cat, remote');
     await search('one', 'the cat on the right');
     await search('alltext', '');

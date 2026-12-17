@@ -945,6 +945,12 @@ function makeSim() {
     setThreads() {}, setRepack(v) { sim.repack = v; push(); }, setVitQ8(v) { sim.vitq8 = v; push(); }, setProfile(v) { sim.profile = v; push(); }, haptic() {}, openLink(w) { toast('(preview) would open ' + w); },
   };
 }
+// Handle for the emulator self-test (assets/selftest-main.js).
+window.FITest = {
+  A, state: () => JSON.parse(A.state()), engineReady: () => engineReady(), hasPhoto: () => !!photo,
+  search(mode, text) { cfg.mode = mode; $('q').value = text; render(); startFind(); },
+  stage: () => stage, shown: () => dets.length,
+};
 })();
 </script>
 </body>

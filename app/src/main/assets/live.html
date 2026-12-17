@@ -203,6 +203,8 @@ function sim() {
     download() {}, cancelDownload() {}, start() {}, close() { toast('(preview) back'); },
   };
 }
+// Handle for the emulator self-test (assets/selftest-live.js).
+window.FITest = { A, setPrompts(t) { $('q').value = t; A.setPrompts(t); } };
 })();
 </script>
 </body>

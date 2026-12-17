@@ -25,7 +25,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        api: [34, 30]
+        api: [34, 36]   # 36 = Android 16, like the Fold 8; API 30 blocks pushing the test photo
     steps:
       - uses: actions/checkout@v4
       - name: Released APK and test photo
