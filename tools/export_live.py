@@ -103,6 +103,23 @@ print("hf files:", files)
 wfile = next(f for f in files if f.endswith(".safetensors")) if any(f.endswith(".safetensors") for f in files) \
     else next(f for f in files if f.endswith(".bin"))
 wpath = hf_hub_download(repo, wfile)
+# The weights are under Apple's Machine Learning Research Model licence: ship it with the
+# derivative (the int8 ONNX encoder) and say what was changed.
+lic = None
+for lrepo in (repo, "apple/MobileCLIP2-B"):
+    try:
+        if "LICENSE" in list_repo_files(lrepo):
+            lic = open(hf_hub_download(lrepo, "LICENSE"), encoding="utf-8").read()
+            break
+    except Exception as e:  # noqa: BLE001
+        print("licence lookup", lrepo, e)
+assert lic, "MobileCLIP2 licence text not found"
+with open(os.path.join(OUT, "MobileCLIP2-LICENSE.txt"), "w", encoding="utf-8") as f:
+    f.write("mobileclip2-text-int8.onnx is a Model Derivative of Apple's MobileCLIP2-B (text tower only),\n"
+            "from https://huggingface.co/" + repo + ". Modifications: the text encoder was rebuilt\n"
+            "and exported to ONNX, and its weights were converted to 8-bit (int8 matrices with per-column\n"
+            "scales, uint8 token table). Apple Machine Learning Research Model is licensed under the Apple\n"
+            "Machine Learning Research Model License Agreement, reproduced below.\n\n" + lic)
 if wpath.endswith(".safetensors"):
     from safetensors.torch import load_file  # noqa: E402
     full = load_file(wpath)

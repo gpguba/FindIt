@@ -43,12 +43,12 @@ final class Bundles {
 
     /** Live mode: YOLOE-26 nano + MobileCLIP2 text encoder (built by .github/workflows/models.yml). */
     static final Bundle LIVE = new Bundle("live", "Live mode", "live",
-            new Item(GH + "yoloe-26n-det.onnx", "yoloe-26n-det.onnx", 20_000_000L),
-            new Item(GH + "mobileclip2-text-int8.onnx", "mobileclip2-text-int8.onnx", 64_000_000L));
+            new Item(GH + "yoloe-26n-det.onnx", "yoloe-26n-det.onnx", 16_600_000L),
+            new Item(GH + "mobileclip2-text-int8.onnx", "mobileclip2-text-int8.onnx", 64_100_000L));
 
     /** Optional larger Live detector. */
     static final Bundle LIVE_S = new Bundle("live_s", "Live mode (Small)", "live",
-            new Item(GH + "yoloe-26s-det.onnx", "yoloe-26s-det.onnx", 56_000_000L));
+            new Item(GH + "yoloe-26s-det.onnx", "yoloe-26s-det.onnx", 45_200_000L));
 
     static final Bundle[] ALL = {FLORENCE, LIVE, LIVE_S};
 

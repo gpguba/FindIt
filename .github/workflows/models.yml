@@ -37,5 +37,6 @@ jobs:
         run: |
           gh release view live-models-v1 >/dev/null 2>&1 || gh release create live-models-v1 --latest=false \
             --title "Live-mode models" \
-            --notes "ONNX models for Find It's Live mode: YOLOE-26 (Ultralytics, AGPL-3.0) exported detection-only with a text-embedding input, and the MobileCLIP2-B text encoder (int8). Built by .github/workflows/models.yml from tools/export_live.py."
-          gh release upload live-models-v1 live-models/*.onnx live-models/live-reference.json live-models/coco-cats.rgb --clobber
+            --notes "ONNX models for Find It's Live mode: YOLOE-26 (Ultralytics, AGPL-3.0) exported detection-only with a text-embedding input, and the MobileCLIP2-B text encoder (int8, a Model Derivative of Apple's MobileCLIP2-B under the Apple Machine Learning Research Model License: research and non-commercial use; see MobileCLIP2-LICENSE.txt). Built by .github/workflows/models.yml from tools/export_live.py."
+          gh release upload live-models-v1 live-models/*.onnx live-models/live-reference.json live-models/coco-cats.rgb live-models/MobileCLIP2-LICENSE.txt --clobber
+          gh release edit live-models-v1 --notes "ONNX models for Find It's Live mode: YOLOE-26 (Ultralytics, AGPL-3.0) exported detection-only with a text-embedding input, and the MobileCLIP2-B text encoder (int8, a Model Derivative of Apple's MobileCLIP2-B under the Apple Machine Learning Research Model License: research and non-commercial use; see MobileCLIP2-LICENSE.txt). Built by .github/workflows/models.yml from tools/export_live.py."
