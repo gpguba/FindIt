@@ -54,12 +54,41 @@ with sync_playwright() as p:
     pg.click("#sheetDone"); pg.wait_for_timeout(300)
     assert not pg.is_visible("#scrim")
 
+    # Engine switch to Florence-2: setup card offers the 275 MB download, then Find works.
+    pg.click("#settingsBtn"); pg.wait_for_timeout(300)
+    pg.click("[data-engine=florence]"); pg.wait_for_timeout(300)
+    assert "Florence-2" in pg.inner_text("#engineNote")
+    pg.screenshot(path=str(out / "8-engines.png"))
+    pg.click("#sheetDone"); pg.wait_for_timeout(300)
+    assert not pg.is_hidden("#setupFlorence") and pg.is_hidden("#setup")
+    pg.click("#setupFlorence [data-act=start]"); pg.wait_for_timeout(2200)
+    assert pg.is_hidden("#setupFlorence") and "Florence" in pg.inner_text("#status")
+    pg.click("#useLAfromTest") if pg.locator("#useLAfromTest").count() else None
+    pg.click("#settingsBtn"); pg.wait_for_timeout(300)
+    pg.click("[data-engine=la]"); pg.wait_for_timeout(300)
+    pg.click("#sheetDone"); pg.wait_for_timeout(300)
+    assert pg.locator("#liveBtn").count() == 1
+
     pg.click("[data-s=none]"); pg.wait_for_timeout(300)
     assert not pg.is_hidden("#setup")
     pg.screenshot(path=str(out / "6-setup.png"), full_page=True)
     pg.click("#dlBtn"); pg.wait_for_timeout(2300)
     assert not pg.is_hidden("#dlProgress")
     pg.screenshot(path=str(out / "7-downloading.png"))
+    b.close()
+
+# Live page in its simulated mode
+with sync_playwright() as p:
+    b = p.chromium.launch()
+    pg = b.new_page(viewport={"width": 412, "height": 900}, device_scale_factor=2)
+    pg.on("pageerror", lambda e: errors.append("live: " + str(e)))
+    pg.goto((assets / "live.html").as_uri())
+    pg.wait_for_timeout(600)
+    assert pg.locator("#boxes .box").count() >= 2, "live boxes drawn"
+    assert "fps" in pg.inner_text("#stat")
+    pg.fill("#q", "keys, wallet"); pg.click(".go"); pg.wait_for_timeout(400)
+    assert pg.locator(".chip").count() == 2
+    pg.screenshot(path=str(out / "9-live.png"))
     b.close()
 
 if errors:

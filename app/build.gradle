@@ -68,3 +68,9 @@ android {
         abortOnError false
     }
 }
+
+dependencies {
+    implementation project(':core')
+    // ONNX Runtime for Live mode (YOLOE-26) and Florence-2.
+    implementation 'com.microsoft.onnxruntime:onnxruntime-android:1.20.0'
+}

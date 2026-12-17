@@ -41,6 +41,31 @@ jobs:
           build-native/test_repack build-native/repack.gguf
           build-native/test_profile
 
+      - name: Cache Florence-2 test files
+        uses: actions/cache@v4
+        with:
+          path: models/florence
+          key: florence-2-base-ft-quantized-v1
+
+      - name: Download models for the Java pipeline tests
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          mkdir -p models/live models/florence
+          gh release download live-models-v1 -R "$GITHUB_REPOSITORY" -D models/live --clobber || echo "live-models-v1 not published yet"
+          HF=https://huggingface.co/onnx-community/Florence-2-base-ft/resolve/main
+          for f in tokenizer.json preprocessor_config.json onnx/vision_encoder_quantized.onnx onnx/embed_tokens_quantized.onnx \
+                   onnx/encoder_model_quantized.onnx onnx/decoder_model_merged_quantized.onnx; do
+            n=models/florence/$(basename $f)
+            [ -s "$n" ] || curl -sSfL --retry 3 -o "$n" "$HF/$f"
+          done
+          ls -la models/live models/florence
+          pip install --quiet tokenizers pillow
+          python3 tools/florence_reference.py models
+
+      - name: Java pipeline tests (YOLOE Live mode, Florence-2) against the real models
+        run: FINDIT_MODELS=$PWD/models gradle :core:test --no-daemon
+
       - name: Pick NDK
         run: |
           ls "$ANDROID_HOME/ndk" || true

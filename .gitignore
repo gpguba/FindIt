@@ -6,3 +6,4 @@ local.properties
 .idea/
 *.gguf
 *.gguf.expect
+models/

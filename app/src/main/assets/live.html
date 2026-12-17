@@ -1,0 +1,209 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, viewport-fit=cover">
+<title>Find It Live</title>
+<style>
+  :root { --accent: #ffc733; --ink: #1a1400; --text: #f2f5f9; --dim: #b8c2cf; --glass: rgba(11,15,20,.72); }
+  * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+  html, body { margin: 0; height: 100%; background: transparent; color: var(--text);
+    font: 15px/1.35 system-ui, -apple-system, Roboto, sans-serif; overflow: hidden; }
+  button { font: inherit; color: inherit; border: 0; background: none; cursor: pointer; }
+  input { font: inherit; }
+  #boxes { position: absolute; pointer-events: none; }
+  .box { position: absolute; border: 2.5px solid var(--c); border-radius: 5px;
+    box-shadow: 0 0 0 1px rgba(0,0,0,.5); transition: left .08s linear, top .08s linear, width .08s linear, height .08s linear; }
+  .box span { position: absolute; left: -2.5px; bottom: 100%; margin-bottom: 2px; background: var(--c); color: #0b0f14;
+    font-size: 12px; font-weight: 700; padding: 1px 6px; border-radius: 4px; white-space: nowrap; }
+  .box.below span { bottom: auto; top: 100%; margin: 2px 0 0; }
+  .top { position: absolute; left: 0; right: 0; top: 0; padding: calc(10px + env(safe-area-inset-top)) 10px 8px;
+    display: flex; gap: 8px; align-items: center; background: linear-gradient(rgba(0,0,0,.55), transparent); }
+  .round { width: 42px; height: 42px; border-radius: 14px; background: var(--glass); display: grid; place-items: center; flex: none; backdrop-filter: blur(6px); }
+  .round svg { width: 20px; height: 20px; }
+  form { flex: 1; display: flex; gap: 6px; min-width: 0; }
+  #q { flex: 1; min-width: 0; padding: 11px 13px; border-radius: 14px; border: 0; background: var(--glass); color: var(--text); outline: none; backdrop-filter: blur(6px); }
+  #q::placeholder { color: #8b97a8; }
+  .go { padding: 0 14px; border-radius: 14px; background: var(--accent); color: var(--ink); font-weight: 700; }
+  .chips { position: absolute; left: 10px; right: 10px; top: calc(64px + env(safe-area-inset-top)); display: flex; gap: 6px; flex-wrap: wrap; pointer-events: none; }
+  .chip { font-size: 12.5px; padding: 3px 9px; border-radius: 999px; background: var(--glass); display: flex; gap: 6px; align-items: center; }
+  .chip i { width: 9px; height: 9px; border-radius: 3px; background: var(--c); display: inline-block; }
+  .chip b { font-variant-numeric: tabular-nums; }
+  .bottom { position: absolute; left: 0; right: 0; bottom: 0; padding: 10px 12px calc(14px + env(safe-area-inset-bottom));
+    background: linear-gradient(transparent, rgba(0,0,0,.6)); display: grid; gap: 10px; }
+  .row { display: flex; gap: 8px; align-items: center; }
+  .stat { font-size: 12.5px; color: var(--dim); font-variant-numeric: tabular-nums; flex: 1; }
+  .seg { display: flex; background: var(--glass); border-radius: 12px; padding: 3px; }
+  .seg button { padding: 6px 10px; border-radius: 9px; font-size: 13px; color: var(--dim); }
+  .seg button.on { background: var(--accent); color: var(--ink); font-weight: 700; }
+  .pill { padding: 8px 12px; border-radius: 12px; background: var(--glass); font-size: 13.5px; }
+  .pill.on { background: var(--accent); color: var(--ink); font-weight: 700; }
+  input[type=range] { flex: 1; accent-color: var(--accent); }
+  .panel { position: absolute; left: 16px; right: 16px; top: 50%; transform: translateY(-50%); background: #121821; border-radius: 18px; padding: 20px; }
+  .panel h2 { margin: 0 0 6px; font-size: 19px; }
+  .panel p { margin: 6px 0 14px; color: var(--dim); font-size: 14px; }
+  .btn { width: 100%; padding: 13px; border-radius: 12px; background: var(--accent); color: var(--ink); font-weight: 700; }
+  .btn.ghost { background: transparent; color: var(--dim); font-weight: 500; margin-top: 6px; }
+  .bar { height: 8px; border-radius: 999px; background: #243040; overflow: hidden; margin: 12px 0 6px; }
+  .bar i { display: block; height: 100%; width: 0; background: var(--accent); transition: width .4s; }
+  .toast { position: absolute; left: 50%; top: 45%; transform: translateX(-50%); background: #3a1d22; color: #ffd6d6;
+    padding: 10px 14px; border-radius: 12px; font-size: 14px; max-width: 86vw; text-align: center; display: none; }
+  .toggle { display: flex; gap: 10px; align-items: center; color: var(--dim); font-size: 13.5px; margin-bottom: 10px; }
+  .sw { width: 42px; height: 24px; border-radius: 999px; background: #243040; position: relative; flex: none; }
+  .sw::after { content: ""; position: absolute; left: 3px; top: 3px; width: 18px; height: 18px; border-radius: 50%; background: #fff; transition: transform .15s; }
+  .sw.on { background: var(--accent); } .sw.on::after { transform: translateX(18px); }
+  [hidden] { display: none !important; }
+  body.preview { background: #2b3440 linear-gradient(135deg, #3d4a5a, #1d242d); }
+</style>
+</head>
+<body>
+<div id="boxes"></div>
+
+<div class="top" id="top">
+  <button class="round" id="back" aria-label="Back"><svg viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2.2" stroke-linecap="round"><path d="M15 5l-7 7 7 7"/></svg></button>
+  <form id="form" autocomplete="off">
+    <input id="q" enterkeyhint="go" placeholder="person, car, keys">
+    <button class="go" type="submit">Find</button>
+  </form>
+</div>
+<div class="chips" id="chips"></div>
+
+<div class="bottom" id="bottom">
+  <div class="row"><span class="stat" id="stat">Starting camera…</span>
+    <div class="seg"><button id="nano" class="on">Nano</button><button id="small">Small</button></div></div>
+  <div class="row">
+    <button class="pill" id="pause">Pause</button>
+    <button class="pill" id="torch" hidden>Torch</button>
+    <span class="stat" style="flex:none">Sure</span>
+    <input type="range" id="conf" min="5" max="80" step="1" value="25">
+    <span class="stat" style="flex:none" id="confv">25%</span>
+  </div>
+</div>
+
+<div class="panel" id="setup" hidden>
+  <h2>Live mode</h2>
+  <p>Type what to look for and boxes follow it in the camera, on the phone. It needs a one-time download of about <b id="size">85 MB</b>: YOLOE-26 (Ultralytics, AGPL-3.0) and a MobileCLIP2 text encoder.</p>
+  <div id="dlChoose">
+    <div class="toggle"><button class="sw" id="mobile"></button>Allow mobile data</div>
+    <button class="btn" id="dl">Download</button>
+  </div>
+  <div id="dlProg" hidden>
+    <div class="bar"><i id="dlBar"></i></div>
+    <div class="stat" id="dlText"></div>
+    <button class="btn ghost" id="dlCancel">Cancel</button>
+  </div>
+  <button class="btn ghost" id="close1">Back</button>
+</div>
+
+<div class="panel" id="perm" hidden>
+  <h2>Camera access</h2>
+  <p>Live mode needs the camera. Frames are analysed on the phone and never stored or sent.</p>
+  <button class="btn" id="allow">Allow camera</button>
+  <button class="btn ghost" id="close2">Back</button>
+</div>
+
+<div class="toast" id="toast"></div>
+
+<script>
+(() => {
+'use strict';
+const $ = (id) => document.getElementById(id);
+const preview = typeof window.FILive === 'undefined';
+const A = preview ? sim() : window.FILive;
+const PALETTE = ['#ffc733', '#4fd1ff', '#ff6bcb', '#7cf29a', '#ff8a3d', '#b69cff', '#ff5d5d', '#3df5d6'];
+let labels = [], rect = { x: 0, y: 0, w: innerWidth, h: innerHeight }, S = {}, mobile = false, paused = false, torch = false;
+const color = (l) => PALETTE[Math.max(0, labels.indexOf(l)) % PALETTE.length];
+const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+let toastT = 0;
+function toast(m) { const t = $('toast'); t.textContent = m; t.style.display = 'block'; clearTimeout(toastT); toastT = setTimeout(() => t.style.display = 'none', 3500); }
+const mb = (b) => b >= 1e9 ? (b / 1e9).toFixed(1) + ' GB' : Math.round(b / 1e6) + ' MB';
+
+function render(dets) {
+  const B = $('boxes');
+  B.style.left = rect.x + 'px'; B.style.top = rect.y + 'px'; B.style.width = rect.w + 'px'; B.style.height = rect.h + 'px';
+  while (B.children.length > dets.length) B.lastChild.remove();
+  while (B.children.length < dets.length) { const d = document.createElement('div'); d.className = 'box'; d.appendChild(document.createElement('span')); B.appendChild(d); }
+  const counts = {};
+  dets.forEach((d, i) => {
+    const el = B.children[i], [x1, y1, x2, y2] = d.b;
+    el.style.setProperty('--c', color(d.l));
+    el.style.left = x1 * 100 + '%'; el.style.top = y1 * 100 + '%';
+    el.style.width = (x2 - x1) * 100 + '%'; el.style.height = (y2 - y1) * 100 + '%';
+    el.classList.toggle('below', y1 * rect.h + rect.y < 120);
+    el.firstChild.textContent = d.l + ' ' + Math.round(d.s * 100) + '%';
+    counts[d.l] = (counts[d.l] || 0) + 1;
+  });
+  $('chips').innerHTML = labels.map((l) => '<span class="chip" style="--c:' + color(l) + '"><i></i>' + esc(l) + ' <b>' + (counts[l] || 0) + '</b></span>').join('');
+}
+
+window.Live = {
+  onState(s) {
+    S = s;
+    const live = s.live || {};
+    $('setup').hidden = !!s.ready;
+    $('perm').hidden = !s.ready || s.camera !== false;
+    $('top').hidden = $('bottom').hidden = !s.ready;
+    const dl = live.state === 'downloading';
+    $('dlChoose').hidden = dl; $('dlProg').hidden = !dl;
+    if (live.approx) $('size').textContent = mb(live.approx);
+    if (dl) {
+      const pct = live.total ? 100 * live.done / live.total : 0;
+      $('dlBar').style.width = pct.toFixed(1) + '%';
+      $('dlText').textContent = live.reason || (mb(live.done || 0) + ' of ' + mb(live.total || live.approx || 0));
+    }
+    if (live.state === 'failed') toast('Download failed (' + (live.reason || 'error') + '). Try again.');
+    $('mobile').classList.toggle('on', mobile);
+    $('nano').classList.toggle('on', !s.small); $('small').classList.toggle('on', !!s.small);
+    const ls = s.liveS || {};
+    if (s.small && ls.state === 'downloading') $('stat').textContent = 'Downloading the Small model… ' + (ls.total ? Math.round(100 * ls.done / ls.total) + '%' : '');
+    $('torch').hidden = !s.hasFlash;
+    if (s.error) toast(s.error);
+  },
+  onLayout(x, y, w, h) { rect = { x, y, w, h }; render([]); },
+  onPrompts(ls, ms) { labels = ls; render([]); if (!ls.length) $('stat').textContent = 'Type what to look for'; },
+  onFrame(dets, fps, conv, run, post) {
+    if (paused) return;
+    render(dets);
+    $('stat').textContent = fps.toFixed(1) + ' fps · model ' + run.toFixed(0) + ' ms · frame ' + conv.toFixed(0) + ' ms';
+  },
+  onError(m) { toast(m); },
+};
+
+$('form').onsubmit = (e) => { e.preventDefault(); $('q').blur(); A.setPrompts($('q').value); };
+$('back').onclick = $('close1').onclick = $('close2').onclick = () => A.close();
+$('allow').onclick = () => A.start();
+$('dl').onclick = () => A.download(mobile);
+$('dlCancel').onclick = () => A.cancelDownload();
+$('mobile').onclick = () => { mobile = !mobile; $('mobile').classList.toggle('on', mobile); };
+$('conf').oninput = () => { const v = +$('conf').value; $('confv').textContent = v + '%'; A.setConf(v / 100); };
+$('pause').onclick = () => { paused = !paused; $('pause').classList.toggle('on', paused); $('pause').textContent = paused ? 'Paused' : 'Pause'; A.setPaused(paused); };
+$('torch').onclick = () => { torch = !torch; $('torch').classList.toggle('on', torch); A.setTorch(torch); };
+$('nano').onclick = () => A.setSmall(false);
+$('small').onclick = () => A.setSmall(true);
+
+$('q').value = A.savedPrompts();
+A.setPrompts($('q').value);
+
+function sim() {
+  document.body.classList.add('preview');
+  let t = 0, prompts = [];
+  setTimeout(() => { Live.onState({ ready: true, camera: true, live: { state: 'ready' }, small: false, hasFlash: true }); Live.onLayout(0, 60, innerWidth, innerWidth * 4 / 3); }, 50);
+  setInterval(() => {
+    if (!prompts.length) return;
+    t += 0.08;
+    const dets = prompts.slice(0, 3).map((l, i) => {
+      const cx = 0.3 + 0.2 * i + 0.05 * Math.sin(t + i), cy = 0.45 + 0.1 * Math.cos(t * 0.8 + i);
+      return { l, s: 0.6 + 0.3 * Math.abs(Math.sin(t + i)), b: [cx - 0.1, cy - 0.08, cx + 0.1, cy + 0.08] };
+    });
+    Live.onFrame(dets, 24.3, 2.1, 31, 0.4);
+  }, 80);
+  return {
+    setPrompts(s) { prompts = s.split(/[,;\n]/).map((x) => x.trim()).filter(Boolean); Live.onPrompts(prompts, 18); },
+    savedPrompts() { return 'person, car, keys'; }, setConf() {}, setPaused() {}, setTorch() {}, setSmall() {},
+    download() {}, cancelDownload() {}, start() {}, close() { toast('(preview) back'); },
+  };
+}
+})();
+</script>
+</body>
+</html>

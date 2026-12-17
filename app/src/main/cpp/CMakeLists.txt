@@ -68,7 +68,8 @@ if(ANDROID)
     find_library(log-lib log)
     target_link_libraries(locate_anything PUBLIC ${log-lib})
     # Tiny CPU-feature probe, compiled for baseline armv8-a (see cpu_check.cpp).
-    add_library(findit_cpu SHARED cpu_check.cpp)
+    add_library(findit_cpu SHARED cpu_check.cpp yuv.cpp)
+    target_compile_options(findit_cpu PRIVATE -O3)
     add_library(findit SHARED findit_jni.cpp)
     target_link_libraries(findit PRIVATE locate_anything ggml ${log-lib})
     # Keep the .so small: drop unused sections and hide everything but JNI entry points.

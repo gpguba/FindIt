@@ -4,6 +4,8 @@
     <!-- Only used to download the model once; searching works offline. -->
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.VIBRATE" />
+    <!-- Live mode reads the camera directly; frames stay on the phone. -->
+    <uses-permission android:name="android.permission.CAMERA" />
 
     <uses-feature android:name="android.hardware.camera" android:required="false" />
 
@@ -31,6 +33,14 @@
                 <data android:mimeType="image/*" />
             </intent-filter>
         </activity>
+
+        <activity
+            android:name=".LiveActivity"
+            android:exported="false"
+            android:screenOrientation="portrait"
+            android:windowSoftInputMode="adjustNothing"
+            android:theme="@style/AppTheme"
+            android:configChanges="screenSize|screenLayout|smallestScreenSize|keyboardHidden|keyboard|density|uiMode" />
 
         <provider
             android:name=".FileShare"

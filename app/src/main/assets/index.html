@@ -140,6 +140,10 @@
   input[type=range] { width: 100%; accent-color: var(--accent); }
   .disk { display: flex; align-items: center; gap: 8px; padding: 10px 12px; background: var(--panel2); border-radius: 12px; margin-bottom: 6px; }
   .disk .nm { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .alt { margin-top: 12px; padding-top: 10px; border-top: 1px solid var(--line); color: var(--dim); font-size: 13.5px; }
+  .brow { display: flex; align-items: center; gap: 8px; padding: 10px 12px; background: var(--panel2); border-radius: 12px; margin-bottom: 6px; }
+  .brow .nm { flex: 1; min-width: 0; }
+  .brow .bar { margin: 6px 0 0; }
   .linkish { padding: 0; color: var(--accent); text-decoration: underline; text-underline-offset: 2px; }
 
   .toast { position: fixed; left: 50%; bottom: calc(24px + env(safe-area-inset-bottom)); transform: translateX(-50%) translateY(20px); opacity: 0;
@@ -165,6 +169,9 @@
       Find It
     </h1>
     <span id="status" class="chip">…</span>
+    <button class="icon-btn" id="liveBtn" aria-label="Live camera">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect x="2.5" y="6" width="13" height="12" rx="2.5"/><path d="M15.5 10.5l5-3v9l-5-3"/><circle cx="9" cy="12" r="2.2" fill="#ff5d5d" stroke="none"/></svg>
+    </button>
     <button class="icon-btn" id="settingsBtn" aria-label="Settings">
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg>
     </button>
@@ -188,6 +195,14 @@
       <div class="row" style="justify-content:center;margin-top:8px"><button class="btn ghost danger" id="dlCancel">Cancel download</button></div>
     </div>
     <div class="muted small" style="margin-top:12px">Model weights are NVIDIA's, for non-commercial use only. <button class="linkish small" data-link="license">Licence</button></div>
+    <div class="alt" id="altFlorence">Rather have speed? <button class="linkish" id="useFlorence">Use Florence-2 instead</button>: about 275 MB, seconds per photo, MIT licence. Less precise on crowded photos.</div>
+  </section>
+
+  <section class="card" id="setupFlorence" hidden>
+    <h2>Florence-2 setup</h2>
+    <div class="muted">Microsoft's Florence-2 (base, 8-bit) runs on this phone with ONNX Runtime. It's a one-time download; photos never leave the phone.</div>
+    <div id="florenceSetupRow" style="margin-top:12px"></div>
+    <div class="alt"><button class="linkish" id="useLA">Use LocateAnything instead</button> (more accurate, 4.7 GB, slower)</div>
   </section>
 
   <!-- photo -->
@@ -251,6 +266,14 @@
 <div class="sheet" id="sheet" role="dialog" aria-label="Settings">
   <div class="grab"></div>
   <div class="row"><h2 style="flex:1">Settings</h2><button class="btn ghost" id="sheetDone">Done</button></div>
+
+  <h4>Photo engine</h4>
+  <div class="seg" id="engineSeg"></div>
+  <div class="muted small" style="margin:6px 0 8px" id="engineNote"></div>
+  <div id="florenceRow"></div>
+
+  <h4>Live mode</h4>
+  <div id="liveRow"></div>
 
   <h4>Detail</h4>
   <div class="seg" id="detailSeg"></div>
@@ -321,7 +344,7 @@ const PALETTE = ['#ffc733', '#4fd1ff', '#ff6bcb', '#7cf29a', '#ff8a3d', '#b69cff
 const colorFor = (() => { const m = new Map(); return (label) => { if (!m.has(label)) m.set(label, PALETTE[m.size % PALETTE.length]); return m.get(label); }; })();
 
 /* ---------------- helpers ---------------- */
-function gb(b) { return (b / 1e9).toFixed(b >= 1e10 ? 0 : 1) + ' GB'; }
+function gb(b) { return b < 1e9 ? Math.round(b / 1e6) + ' MB' : (b / 1e9).toFixed(b >= 1e10 ? 0 : 1) + ' GB'; }
 function esc(s) { return String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c])); }
 let toastT = 0;
 function toast(msg, err) {
@@ -370,14 +393,18 @@ function renderStatus() {
   if (S.running) { st.textContent = 'Searching'; st.className = 'chip warn'; return; }
   if (S.downloading) { st.textContent = 'Downloading'; st.className = 'chip warn'; return; }
   if (S.importing) { st.textContent = 'Importing'; st.className = 'chip warn'; return; }
-  if (!S.model) { st.textContent = 'No model'; st.className = 'chip'; return; }
+  if (!engineReady()) { st.textContent = bundle('florence').state === 'downloading' ? 'Downloading' : 'No model'; st.className = 'chip' + (bundle('florence').state === 'downloading' ? ' warn' : ''); return; }
+  if (engine() === 'florence') { st.textContent = 'Ready · Florence-2'; st.className = 'chip ok'; return; }
   if (S.warming) { st.textContent = 'Preparing model'; st.className = 'chip warn'; return; }
   st.textContent = 'Ready'; st.className = 'chip ok';
 }
 
 let showSetup = false;   // "Download another" re-opens setup while a model exists
 function renderSetup() {
-  const need = !S.model || showSetup;
+  const flo = engine() === 'florence';
+  $('setupFlorence').hidden = !flo || bundle('florence').state === 'ready';
+  if (flo) $('florenceSetupRow').innerHTML = bundleRow('florence', 'Florence-2 base');
+  const need = !flo && (!S.model || showSetup);
   $('setupClose').hidden = !S.model;
   $('setup').hidden = !need;
   if (!need) return;
@@ -408,6 +435,28 @@ function renderSetup() {
 }
 
 let selVariant = store.get('variant', 'q4_k');
+const ENGINES = [
+  { v: 'la', n: 'LocateAnything', s: '3B · most accurate', note: 'NVIDIA LocateAnything-3B via locate-anything.cpp. Best boxes and descriptions; tens of seconds per photo.' },
+  { v: 'florence', n: 'Florence-2', s: '0.23B · fast', note: 'Microsoft Florence-2 base (8-bit) via ONNX Runtime. Seconds per photo; less precise on crowded scenes. Detail and Decoding settings apply to LocateAnything only.' },
+];
+const engine = () => S.engine || 'la';
+const bundle = (id) => (S.bundles || {})[id] || {};
+const engineReady = () => engine() === 'florence' ? bundle('florence').state === 'ready' : !!S.model;
+function bundleRow(id, label) {
+  const b = bundle(id);
+  const st = b.state || 'none';
+  let right = '', sub = '';
+  if (st === 'ready') { sub = 'Downloaded'; right = '<button class="btn ghost danger" data-bundle="' + id + '" data-act="delete">Delete</button>'; }
+  else if (st === 'downloading') {
+    const pct = b.total ? 100 * b.done / b.total : 0;
+    sub = (b.reason || (gb(b.done || 0) + ' of ' + gb(b.total || b.approx || 0))) + '<div class="bar"><i style="width:' + pct.toFixed(1) + '%"></i></div>';
+    right = '<button class="btn ghost danger" data-bundle="' + id + '" data-act="cancel">Cancel</button>';
+  } else {
+    sub = (st === 'failed' ? 'Download failed. ' : '') + 'One-time download, about ' + gb(b.approx || 0);
+    right = '<button class="btn" data-bundle="' + id + '" data-act="start">Download</button>';
+  }
+  return '<div class="brow"><span class="nm"><b>' + label + '</b><div class="muted small">' + sub + '</div></span>' + right + '</div>';
+}
 let mobileData = false;
 
 function renderModes() {
@@ -424,7 +473,7 @@ function renderRecent() {
 }
 
 function renderFindBtn() {
-  const ready = S.model && (!S.cpu || S.cpu.ok);
+  const ready = engine() === 'florence' ? engineReady() : (S.model && (!S.cpu || S.cpu.ok));
   $('findBtn').disabled = !!S.running || !ready || !photo;
   $('search').style.opacity = ready ? 1 : .5;
 }
@@ -488,13 +537,13 @@ function renderTiming(res) {
   if (!st || !st.ms) { el.hidden = true; return; }
   const m = st.ms;
   const parts = [
-    ['vision', 'Looking (vision encoder)', m.vision, st.patches ? st.patches + ' patches' : ''],
+    ['vision', 'Looking (vision encoder)', m.vision, st.patches ? st.patches + (st.mode === 3 ? ' image tokens' : ' patches') : ''],
     ['prefill', 'Reading (language model)', m.project + m.prefill, st.promptTokens ? st.promptTokens + ' tokens' : ''],
     ['decode', 'Writing boxes', m.decode, st.genTokens ? st.genTokens + ' tokens in ' + st.steps + ' passes' + (m.decode > 0 && st.steps ? ', ' + (1000 * st.steps / m.decode).toFixed(1) + ' passes/s' : '') : ''],
     ['pre', 'Preparing photo', m.pre, res.inputW ? res.inputW + '×' + res.inputH : ''],
   ];
   const total = parts.reduce((a, p) => a + (p[2] || 0), 0) || 1;
-  const modeName = (DECODES.find((d) => d.v === st.mode) || {}).n || '';
+  const modeName = st.mode === 3 ? 'Florence-2' : ((DECODES.find((d) => d.v === st.mode) || {}).n || '');
   let h = '<div class="row small"><b style="flex:1">Where the time went</b><span class="muted">' + fmtS(total) + '</span></div>';
   h += '<div class="tbar">' + parts.map((p) => '<i style="width:' + (100 * (p[2] || 0) / total) + '%;background:' + TCOL[p[0]] + '"></i>').join('') + '</div>';
   const prof = st.prof || {};
@@ -515,8 +564,8 @@ function renderTiming(res) {
   const TH = ['cool', 'warm', 'hot', 'very hot', 'critical', 'emergency', 'shutdown'];
   const th = res.thermal || [];
   const thTxt = th.length && th[0] >= 0 ? 'phone ' + (TH[th[0]] || th[0]) + (th[1] !== th[0] ? ' → ' + (TH[th[1]] || th[1]) : '') : '';
-  h += '<div class="muted small" style="margin-top:8px">' + [modeName, res.threads ? res.threads + ' threads' : '', ld.repacked ? 'fast 4-bit kernels on' : 'fast 4-bit kernels off',
-    ld.vitQ8 ? '8-bit vision' : '', (S.model || '').replace('locate-anything-', '').replace('.gguf', ''), thTxt,
+  h += '<div class="muted small" style="margin-top:8px">' + [modeName, res.threads ? res.threads + ' threads' : '', st.mode === 3 ? '' : ld.repacked ? 'fast 4-bit kernels on' : 'fast 4-bit kernels off',
+    ld.vitQ8 ? '8-bit vision' : '', res.engine || (S.model || '').replace('locate-anything-', '').replace('.gguf', ''), thTxt,
     res.firstAfterLoad ? 'first search after loading' : '', res.profiled ? 'detailed timing on' : ''].filter(Boolean).join(' · ') + '</div>';
   if (th[1] >= 2) h += '<div class="warnline">The phone was hot, so it was probably slowing itself down. Timings will be lower once it cools.</div>';
   if (st.maxNew && st.genTokens >= st.maxNew) h += '<div class="warnline">Stopped at the ' + st.maxNew + '-token limit, so there may be more than it marked.</div>';
@@ -624,7 +673,7 @@ function startFind() {
   $('runBar').firstElementChild.style.width = '0';
   clearInterval(timerId); timerId = setInterval(tick, 100);
   S.running = true; render();
-  A.find(buildPrompt(m, text), cfg.decode, cfg.detail);
+  A.find(buildPrompt(m, text), cfg.decode, cfg.detail, m, text);
 }
 
 let lastResult = null;
@@ -667,6 +716,11 @@ function share() {
 function openSheet() { renderSheet(); $('scrim').classList.add('on'); $('sheet').classList.add('on'); }
 function closeSheet() { $('scrim').classList.remove('on'); $('sheet').classList.remove('on'); }
 function renderSheet() {
+  $('engineSeg').innerHTML = ENGINES.map((e) => '<button class="' + (e.v === engine() ? 'sel' : '') + '" data-engine="' + e.v + '">' + e.n + '<small>' + e.s + '</small></button>').join('');
+  $('engineNote').textContent = (ENGINES.find((e) => e.v === engine()) || ENGINES[0]).note;
+  $('florenceRow').innerHTML = bundleRow('florence', 'Florence-2 base (8-bit)');
+  $('liveRow').innerHTML = bundleRow('live', 'Live models (YOLOE-26 + text encoder)') +
+    '<div class="muted small">Live mode boxes things in the camera as you look around. Open it with the camera button at the top.</div>';
   $('detailSeg').innerHTML = DETAILS.map((d) => '<button class="' + (d.v === cfg.detail ? 'sel' : '') + '" data-d="' + d.v + '">' + d.n + '<small>' + d.s + '</small></button>').join('');
   $('decodeSeg').innerHTML = DECODES.map((d) => '<button class="' + (d.v === cfg.decode ? 'sel' : '') + '" data-c="' + d.v + '">' + d.n + '<small>' + d.s + '</small></button>').join('');
   $('decodeNote').textContent = (DECODES.find((d) => d.v === cfg.decode) || DECODES[0]).note;
@@ -690,6 +744,8 @@ function renderSheet() {
 document.addEventListener('click', (e) => {
   const t = e.target.closest('button'); if (!t) return;
   if (t.dataset.link) { A.openLink(t.dataset.link); return; }
+  if (t.dataset.engine) { A.setEngine(t.dataset.engine); return; }
+  if (t.dataset.bundle) { A.bundle(t.dataset.bundle, t.dataset.act, true); return; }
   if (t.dataset.m) { cfg.mode = t.dataset.m; store.set('mode', cfg.mode); renderModes(); renderRecent(); if (cfg.mode === 'alltext') $('q').value = ''; return; }
   if (t.dataset.r != null) {
     const r = store.get('recent', []).filter((x) => x.m === cfg.mode)[+t.dataset.r];
@@ -714,6 +770,9 @@ $('zoomOut').onclick = () => unfocus();
 $('canvas').addEventListener('click', () => { if (focusIdx >= 0) unfocus(); });
 $('shareBtn').onclick = share;
 $('settingsBtn').onclick = openSheet;
+$('liveBtn').onclick = () => A.openLive();
+$('useFlorence').onclick = () => { A.setEngine('florence'); };
+$('useLA').onclick = () => { A.setEngine('la'); };
 $('scrim').onclick = closeSheet;
 $('sheetDone').onclick = closeSheet;
 $('dlBtn').onclick = () => A.download(selVariant, mobileData);
@@ -816,6 +875,7 @@ function makeSim() {
   ];
   const state = () => JSON.stringify({
     cpu: { ok: true, dotprod: true, i8mm: true, fp16: true, bf16: true }, ramGB: 11.6, cores: 8, autoThreads: 8, threads: 0, repack: sim.repack !== false, vitq8: !!sim.vitq8, profile: !!sim.profile,
+    engine: sim.engine || 'la', bundles: { florence: { state: sim.flo || 'none', approx: 277e6, done: 91e6, total: 277e6 }, live: { state: 'none', approx: 84e6 } },
     freeBytes: 182e9, model: sim.model, modelBytes: sim.model ? 4.72e9 : 0,
     onDisk: sim.model ? [{ name: sim.model, bytes: 4.72e9 }] : [], variants,
     downloading: !!sim.dl, importing: false, running: sim.running, ready: !!sim.model, warming: false, hasPhoto: true,
@@ -879,6 +939,9 @@ function makeSim() {
     },
     cancel() { sim.abort = true; clearTimeout(sim.timer); sim.running = false; FIUI.onResult({ detections: [], ms: 1200, cancelled: true }); push(); },
     share() { toast('(preview) would open the share sheet'); },
+    setEngine(e) { sim.engine = e; push(); },
+    bundle(id, act) { if (id === 'florence') { sim.flo = act === 'start' ? 'downloading' : act === 'cancel' ? 'none' : 'none'; if (act === 'start') setTimeout(() => { sim.flo = 'ready'; push(); }, 1500); push(); } },
+    openLive() { toast('(preview) would open Live mode'); },
     setThreads() {}, setRepack(v) { sim.repack = v; push(); }, setVitQ8(v) { sim.vitq8 = v; push(); }, setProfile(v) { sim.profile = v; push(); }, haptic() {}, openLink(w) { toast('(preview) would open ' + w); },
   };
 }

@@ -60,7 +60,7 @@ public class MainActivity extends Activity {
     private static final String HOST = "appassets.androidplatform.net";
     private static final String START_URL = "https://" + HOST + "/index.html";
     private static final int BG = 0xFF0B0F14;
-    private static final int REQ_GALLERY = 11, REQ_CAMERA = 12, REQ_IMPORT = 13;
+    private static final int REQ_GALLERY = 11, REQ_CAMERA = 12, REQ_IMPORT = 13, REQ_CAMERA_PERM = 14;
     private static final String HF = "https://huggingface.co/mudler/locate-anything.cpp-gguf/resolve/main/";
 
     /** Model variants published by the locate-anything.cpp author. Sizes are approximate. */
@@ -102,9 +102,14 @@ public class MainActivity extends Activity {
     private final Runnable downloadTick = new Runnable() {
         @Override public void run() {
             pushDownload();
-            if (prefs.getLong("dl_id", -1) >= 0) ui.postDelayed(this, 1000);
+            boolean bundles = false;
+            for (Bundles.Bundle b : Bundles.ALL) bundles |= Bundles.downloading(MainActivity.this, b);
+            if (bundles) pushState();
+            if (prefs.getLong("dl_id", -1) >= 0 || bundles) ui.postDelayed(this, 1000);
         }
     };
+
+    private String engine() { return prefs.getString("engine", "la"); }
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -157,7 +162,7 @@ public class MainActivity extends Activity {
                 pageReady = true;
                 pushState();
                 if (photo != null) pushPhoto();
-                if (prefs.getLong("dl_id", -1) >= 0) { ui.removeCallbacks(downloadTick); ui.post(downloadTick); }
+                ui.removeCallbacks(downloadTick); ui.post(downloadTick);
                 if (pendingShared != null) { Uri u = pendingShared; pendingShared = null; loadPhoto(u); }
                 warmUp();
             }
@@ -186,7 +191,7 @@ public class MainActivity extends Activity {
         if (pageReady) {
             checkDownloadFinished();
             pushState();
-            if (prefs.getLong("dl_id", -1) >= 0) { ui.removeCallbacks(downloadTick); ui.post(downloadTick); }
+            ui.removeCallbacks(downloadTick); ui.post(downloadTick);
         }
     }
 
@@ -324,6 +329,11 @@ public class MainActivity extends Activity {
             o.put("ready", ctx != 0);
             o.put("warming", warming);
             o.put("hasPhoto", photo != null);
+            o.put("engine", engine());
+            JSONObject bs = new JSONObject();
+            bs.put("florence", Bundles.status(this, Bundles.FLORENCE));
+            bs.put("live", Bundles.status(this, Bundles.LIVE));
+            o.put("bundles", bs);
         } catch (JSONException ignored) { }
         return o;
     }
@@ -566,6 +576,7 @@ public class MainActivity extends Activity {
     }
 
     private void warmUp() {
+        if (!"la".equals(engine())) return;
         if (ctx != 0 || activeModel() == null || !CpuCheck.ok() || warming) return;
         warming = true;
         pushState();
@@ -594,8 +605,9 @@ public class MainActivity extends Activity {
         });
     }
 
-    private void find(final String prompt, final int decode, final int detail) {
+    private void find(final String prompt, final int decode, final int detail, final String mode, final String text) {
         if (running) return;
+        if ("florence".equals(engine())) { findFlorence(mode, text); return; }
         final Bitmap src = photo;
         if (src == null) { js("FIUI.onError(" + q("Pick a photo first.") + ")"); return; }
         running = true;
@@ -679,6 +691,114 @@ public class MainActivity extends Activity {
 
     private static volatile boolean cancelRequested = false;
 
+    /** Photo search with Florence-2 (ONNX Runtime, core/Florence.java). */
+    private void findFlorence(final String mode, final String text) {
+        final Bitmap src = photo;
+        if (src == null) { js("FIUI.onError(" + q("Pick a photo first.") + ")"); return; }
+        if (!Bundles.ready(this, Bundles.FLORENCE)) { js("FIUI.onError(" + q("Download Florence-2 first (Settings).") + ")"); return; }
+        running = true;
+        cancelRequested = false;
+        getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+        pushState();
+        worker.execute(() -> {
+            long t0 = System.currentTimeMillis();
+            String err = null;
+            JSONObject result = null;
+            try {
+                com.gerf.findit.core.Florence fl = FlorenceHolder.peek();
+                if (fl == null) js("FIUI.onStage(-1)");
+                fl = FlorenceHolder.get(this, threads());
+                if (fl == null) throw new RuntimeException(FlorenceHolder.lastError);
+                final int w = src.getWidth(), h = src.getHeight();
+                int[] px = new int[w * h];
+                src.getPixels(px, 0, w, 0, 0, w, h);
+                com.gerf.findit.core.Florence.Task task;
+                switch (mode == null ? "objects" : mode) {
+                    case "one": task = com.gerf.findit.core.Florence.Task.OPEN_VOCAB; break;
+                    case "text": case "alltext": task = com.gerf.findit.core.Florence.Task.OCR_REGIONS; break;
+                    default: task = com.gerf.findit.core.Florence.Task.PHRASE_GROUNDING; break;
+                }
+                final boolean firstAfterLoad = !FlorenceHolder.usedOnce;
+                FlorenceHolder.usedOnce = true;
+                final int thermal0 = thermal();
+                com.gerf.findit.core.Florence.Result r = fl.run(px, w, h, task, text == null ? "" : text,
+                        new com.gerf.findit.core.Florence.Listener() {
+                            @Override public void onStage(int st) { js("FIUI.onStage(" + st + ")"); }
+                            @Override public void onPartial(java.util.List<com.gerf.findit.core.Det> soFar) {
+                                js("FIUI.onPartial(" + detsJson(filterDets(soFar, mode, text), w, h) + ")");
+                            }
+                            @Override public boolean cancelled() { return cancelRequested; }
+                        });
+                result = new JSONObject();
+                result.put("detections", detsJson(filterDets(r.dets, mode, text), w, h).getJSONArray("detections"));
+                result.put("ms", Math.round(r.msPre + r.msVision + r.msEmbed + r.msEncoder + r.msDecode));
+                result.put("cancelled", r.cancelled);
+                result.put("inputW", com.gerf.findit.core.Florence.SIZE);
+                result.put("inputH", com.gerf.findit.core.Florence.SIZE);
+                result.put("threads", threads());
+                result.put("engine", "Florence-2 base, 8-bit");
+                result.put("rawText", r.text);
+                JSONObject st = new JSONObject();
+                JSONObject ms = new JSONObject();
+                ms.put("pre", Math.round(r.msPre)); ms.put("vision", Math.round(r.msVision));
+                ms.put("project", Math.round(r.msEmbed)); ms.put("prefill", Math.round(r.msEncoder));
+                ms.put("decode", Math.round(r.msDecode));
+                st.put("ms", ms);
+                st.put("patches", 577); st.put("imgTokens", 577);
+                st.put("promptTokens", 577 + r.promptTokens); st.put("genTokens", r.genTokens);
+                st.put("steps", r.steps); st.put("maxNew", fl.maxNewTokens); st.put("mode", 3);
+                st.put("load", new JSONObject());
+                result.put("stats", st);
+                JSONArray th = new JSONArray();
+                th.put(thermal0); th.put(thermal());
+                result.put("thermal", th);
+                result.put("firstAfterLoad", firstAfterLoad);
+            } catch (Throwable e) {
+                err = "Florence-2 failed: " + e.getMessage();
+            }
+            running = false;
+            cancelRequested = false;
+            ui.post(() -> getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON));
+            if (err != null) js("FIUI.onError(" + q(err) + ")");
+            else if (result != null) {
+                try { result.put("totalMs", System.currentTimeMillis() - t0); } catch (JSONException ignored) { }
+                js("FIUI.onResult(" + result + ")");
+                buzz();
+            }
+            pushState();
+        });
+    }
+
+    /** "One thing" keeps the first box; "Text" keeps regions containing the typed words. */
+    private static java.util.List<com.gerf.findit.core.Det> filterDets(java.util.List<com.gerf.findit.core.Det> in, String mode, String text) {
+        if ("one".equals(mode)) return in.isEmpty() ? in : in.subList(0, 1);
+        if ("text".equals(mode) && text != null && !text.trim().isEmpty()) {
+            String want = text.toLowerCase(java.util.Locale.ROOT).replaceAll("\\s+", "");
+            java.util.List<com.gerf.findit.core.Det> out = new java.util.ArrayList<>();
+            for (com.gerf.findit.core.Det d : in)
+                if (d.label.toLowerCase(java.util.Locale.ROOT).replaceAll("\\s+", "").contains(want)) out.add(d);
+            return out;
+        }
+        return in;
+    }
+
+    private static JSONObject detsJson(java.util.List<com.gerf.findit.core.Det> dets, int w, int h) {
+        JSONObject o = new JSONObject();
+        JSONArray arr = new JSONArray();
+        try {
+            for (com.gerf.findit.core.Det d : dets) {
+                JSONObject e = new JSONObject();
+                e.put("label", d.label);
+                JSONArray b = new JSONArray();
+                b.put(clamp(d.x1 / w)); b.put(clamp(d.y1 / h)); b.put(clamp(d.x2 / w)); b.put(clamp(d.y2 / h));
+                e.put("box", b);
+                arr.put(e);
+            }
+            o.put("detections", arr);
+        } catch (JSONException ignored) { }
+        return o;
+    }
+
     private void cancelFind() {
         if (!running) return;
         cancelRequested = true;
@@ -747,6 +867,12 @@ public class MainActivity extends Activity {
     }
 
     private void takePhoto() {
+        // The manifest declares CAMERA (for Live mode), and then Android requires it
+        // to be granted even for the system camera app.
+        if (checkSelfPermission(android.Manifest.permission.CAMERA) != android.content.pm.PackageManager.PERMISSION_GRANTED) {
+            requestPermissions(new String[]{android.Manifest.permission.CAMERA}, REQ_CAMERA_PERM);
+            return;
+        }
         File f = new File(FileShare.dir(this), "camera.jpg");
         //noinspection ResultOfMethodCallIgnored
         f.delete();
@@ -757,6 +883,14 @@ public class MainActivity extends Activity {
         i.addFlags(Intent.FLAG_GRANT_WRITE_URI_PERMISSION | Intent.FLAG_GRANT_READ_URI_PERMISSION);
         try { startActivityForResult(i, REQ_CAMERA); }
         catch (Exception e) { toast("No camera app found"); }
+    }
+
+    @Override
+    public void onRequestPermissionsResult(int req, String[] perms, int[] res) {
+        if (req == REQ_CAMERA_PERM) {
+            if (res.length > 0 && res[0] == android.content.pm.PackageManager.PERMISSION_GRANTED) takePhoto();
+            else toast("Camera permission is needed to take a photo");
+        }
     }
 
     @Override
@@ -886,7 +1020,34 @@ public class MainActivity extends Activity {
         }
         @JavascriptInterface public void pickPhoto() { ui.post(MainActivity.this::pickPhoto); }
         @JavascriptInterface public void takePhoto() { ui.post(MainActivity.this::takePhoto); }
-        @JavascriptInterface public void find(String prompt, int decode, int detail) { ui.post(() -> MainActivity.this.find(prompt, decode, detail)); }
+        @JavascriptInterface public void find(String prompt, int decode, int detail, String mode, String text) {
+            ui.post(() -> MainActivity.this.find(prompt, decode, detail, mode, text));
+        }
+        @JavascriptInterface public void setEngine(String e) {
+            prefs.edit().putString("engine", "florence".equals(e) ? "florence" : "la").apply();
+            pushState();
+            warmUp();
+        }
+        @JavascriptInterface public void bundle(String id, String action, boolean mobileData) {
+            Bundles.Bundle b = "florence".equals(id) ? Bundles.FLORENCE : "live".equals(id) ? Bundles.LIVE : null;
+            if (b == null) return;
+            ui.post(() -> {
+                if ("start".equals(action)) {
+                    String err = Bundles.start(MainActivity.this, b, mobileData);
+                    if (err != null) js("FIUI.onError(" + q(err) + ")");
+                } else if ("cancel".equals(action)) {
+                    Bundles.cancel(MainActivity.this, b);
+                } else if ("delete".equals(action) && !running) {
+                    if (b == Bundles.FLORENCE) FlorenceHolder.release();
+                    Bundles.delete(MainActivity.this, b);
+                }
+                pushState();
+                ui.removeCallbacks(downloadTick); ui.post(downloadTick);
+            });
+        }
+        @JavascriptInterface public void openLive() {
+            ui.post(() -> startActivity(new Intent(MainActivity.this, LiveActivity.class)));
+        }
         @JavascriptInterface public void cancel() { cancelFind(); }
         @JavascriptInterface public void share(String base64) { shareImage(base64); }
         @JavascriptInterface public void setThreads(int n) {

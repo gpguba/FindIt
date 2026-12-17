@@ -1,0 +1,33 @@
+// Plain-Java model pipelines (YOLOE Live mode, Florence-2) shared by the app and
+// tested on a desktop JVM in CI against the real ONNX models.
+plugins {
+    id 'java-library'
+}
+
+java {
+    sourceCompatibility = JavaVersion.VERSION_17
+    targetCompatibility = JavaVersion.VERSION_17
+}
+
+def ortVersion = '1.20.0'
+
+dependencies {
+    // Android supplies these at runtime (onnxruntime-android, the platform's org.json).
+    compileOnly "com.microsoft.onnxruntime:onnxruntime:${ortVersion}"
+    compileOnly 'org.json:json:20231013'
+
+    testImplementation "com.microsoft.onnxruntime:onnxruntime:${ortVersion}"
+    testImplementation 'org.json:json:20231013'
+    testImplementation 'junit:junit:4.13.2'
+}
+
+test {
+    // Directory with the downloaded models and test images (see .github/workflows/build.yml).
+    systemProperty 'findit.models', System.getenv('FINDIT_MODELS') ?: ''
+    maxHeapSize = '6g'
+    testLogging {
+        events 'passed', 'failed', 'skipped'
+        showStandardStreams = true
+        exceptionFormat 'full'
+    }
+}
