@@ -1,0 +1,41 @@
+name: Export Live models
+
+# Builds the ONNX files for Live mode (YOLOE-26 + MobileCLIP2 text encoder) and
+# publishes them, with reference data for the Java tests, as release live-models-v1.
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: ['tools/export_live.py', '.github/workflows/models.yml']
+
+permissions:
+  contents: write
+
+jobs:
+  export:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Install
+        run: |
+          pip install --quiet torch==2.8.0 torchvision==0.23.0 --index-url https://download.pytorch.org/whl/cpu
+          pip install --quiet "ultralytics @ git+https://github.com/ultralytics/ultralytics@5f1619b757876c25a59fac976411113114cab6c3" \
+            "git+https://github.com/ultralytics/CLIP.git" onnx onnxruntime onnxslim pillow
+          python -c "import torch, ultralytics, onnxruntime; print(torch.__version__, ultralytics.__version__, onnxruntime.__version__)"
+
+      - name: Export and check
+        run: python tools/export_live.py live-models
+
+      - name: Publish to release live-models-v1
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release view live-models-v1 >/dev/null 2>&1 || gh release create live-models-v1 --latest=false \
+            --title "Live-mode models" \
+            --notes "ONNX models for Find It's Live mode: YOLOE-26 (Ultralytics, AGPL-3.0) exported detection-only with a text-embedding input, and the MobileCLIP2-B text encoder (int8). Built by .github/workflows/models.yml from tools/export_live.py."
+          gh release upload live-models-v1 live-models/*.onnx live-models/live-reference.json live-models/coco-cats.rgb --clobber

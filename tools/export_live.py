@@ -1,0 +1,204 @@
+"""Export Find It's Live-mode models and the reference data the Java tests check against.
+
+  YOLOE-26 (detection-only, built from the yoloe-26 YAML + the released -seg weights)
+    -> yoloe-26{n,s}-det.onnx   inputs: images [1,3,640,480] (portrait, RGB 0..1, letterboxed)
+                                         txt    [1,16,512]   raw MobileCLIP2 text features
+                                                             (the model's RepRTA head runs inside)
+                                output:  out    [1,A,4+16]   x1,y1,x2,y2 in input pixels + sigmoid score
+                                                             per class slot (NMS-free one-to-one head)
+  MobileCLIP2-B text encoder (Ultralytics' TorchScript) -> mobileclip2-text-int8.onnx
+                                inputs: tokens [N,77] int64 (OpenAI CLIP BPE) -> embeds [N,512]
+  live-reference.json + coco-cats.rgb: tokenizer ids, embeddings and boxes for the Java tests.
+
+Run: python tools/export_live.py OUT_DIR
+"""
+import json
+import os
+import struct
+import sys
+import urllib.request
+
+import numpy as np
+import torch
+
+OUT = sys.argv[1] if len(sys.argv) > 1 else "live-models"
+H, W, MAXC = 640, 480, 16          # portrait input; class slots in the exported graph
+CONF, NMS_IOU = 0.25, 0.7
+os.makedirs(OUT, exist_ok=True)
+torch.set_grad_enabled(False)
+
+from ultralytics import YOLOE                       # noqa: E402
+from ultralytics.nn.modules.head import Detect     # noqa: E402
+from ultralytics.nn.text_model import build_text_model  # noqa: E402
+
+
+# ---------------------------------------------------------------- shared with the Java code
+def bilinear_resize(img, ow, oh):
+    """HWC uint8 -> HWC float32 (0..255). Pixel-centre bilinear, same maths as ImageOps.java."""
+    ih, iw = img.shape[:2]
+    sx, sy = np.float32(iw / ow), np.float32(ih / oh)
+    fx = np.clip((np.arange(ow, dtype=np.float32) + np.float32(0.5)) * sx - np.float32(0.5), 0, iw - 1)
+    fy = np.clip((np.arange(oh, dtype=np.float32) + np.float32(0.5)) * sy - np.float32(0.5), 0, ih - 1)
+    x0 = np.floor(fx).astype(np.int64); x1 = np.minimum(x0 + 1, iw - 1); wx = (fx - x0).astype(np.float32)
+    y0 = np.floor(fy).astype(np.int64); y1 = np.minimum(y0 + 1, ih - 1); wy = (fy - y0).astype(np.float32)
+    f = img.astype(np.float32)
+    top = f[y0][:, x0] * (1 - wx)[None, :, None] + f[y0][:, x1] * wx[None, :, None]
+    bot = f[y1][:, x0] * (1 - wx)[None, :, None] + f[y1][:, x1] * wx[None, :, None]
+    return top * (1 - wy)[:, None, None] + bot * wy[:, None, None]
+
+
+def letterbox(img):
+    """HWC uint8 RGB -> (CHW float32 0..1 [3,H,W], scale, padx, pady)."""
+    ih, iw = img.shape[:2]
+    s = min(W / iw, H / ih)
+    nw, nh = int(iw * s + 0.5), int(ih * s + 0.5)
+    px, py = (W - nw) // 2, (H - nh) // 2
+    canvas = np.full((H, W, 3), 114.0, np.float32)
+    canvas[py:py + nh, px:px + nw] = bilinear_resize(img, nw, nh)
+    return (canvas / 255.0).transpose(2, 0, 1).astype(np.float32), s, px, py
+
+
+def iou(a, b):
+    x1, y1, x2, y2 = max(a[0], b[0]), max(a[1], b[1]), min(a[2], b[2]), min(a[3], b[3])
+    i = max(0.0, x2 - x1) * max(0.0, y2 - y1)
+    u = (a[2] - a[0]) * (a[3] - a[1]) + (b[2] - b[0]) * (b[3] - b[1]) - i
+    return i / u if u > 0 else 0.0
+
+
+def postprocess(out, n, s, px, py, iw, ih):
+    """out [A, 4+MAXC] -> boxes in source pixels, best class per anchor, conf + class-wise NMS."""
+    sc = out[:, 4:4 + n]
+    cls = sc.argmax(1)
+    conf = sc[np.arange(len(sc)), cls]
+    keep = np.where(conf >= CONF)[0]
+    keep = keep[np.argsort(-conf[keep], kind="stable")][:300]
+    dets = []
+    for a in keep:
+        x1, y1, x2, y2 = out[a, :4]
+        b = [float((x1 - px) / s), float((y1 - py) / s), float((x2 - px) / s), float((y2 - py) / s)]
+        b = [min(max(b[0], 0), iw), min(max(b[1], 0), ih), min(max(b[2], 0), iw), min(max(b[3], 0), ih)]
+        if any(d["cls"] == int(cls[a]) and iou(d["box"], b) > NMS_IOU for d in dets):
+            continue
+        dets.append({"cls": int(cls[a]), "score": float(conf[a]), "box": b})
+        if len(dets) >= 100:
+            break
+    return dets
+
+
+# ---------------------------------------------------------------- text encoder
+print("== text encoder")
+tm = build_text_model("mobileclip2:b", device="cpu")
+import clip  # noqa: E402  (installed by ultralytics for the tokenizer)
+
+enc = tm.encoder.eval()
+dummy_tok = clip.tokenize(["a photo of a cat", "remote"], truncate=True)
+text_fp32 = os.path.join(OUT, "mobileclip2-text.onnx")
+torch.onnx.export(enc, (dummy_tok,), text_fp32, input_names=["tokens"], output_names=["embeds"],
+                  dynamic_axes={"tokens": {0: "n"}, "embeds": {0: "n"}}, opset_version=17, dynamo=False)
+from onnxruntime.quantization import QuantType, quantize_dynamic  # noqa: E402
+
+text_int8 = os.path.join(OUT, "mobileclip2-text-int8.onnx")
+quantize_dynamic(text_fp32, text_int8, weight_type=QuantType.QInt8, per_channel=True)
+import onnxruntime as ort  # noqa: E402
+
+PROMPTS_TOK = ["cat", "remote", "red car", "a photo of KEYS!", "don't  stop", "Café 42nd st.", "3 dogs & 2 cats",
+               "toothbrush", "traffic light", "", "x" * 120]
+toks = clip.tokenize(PROMPTS_TOK, truncate=True)
+ref_ts = enc(toks).float().numpy()
+so = ort.SessionOptions()
+s_fp = ort.InferenceSession(text_fp32, so, providers=["CPUExecutionProvider"])
+s_q8 = ort.InferenceSession(text_int8, so, providers=["CPUExecutionProvider"])
+e_fp = s_fp.run(None, {"tokens": toks.numpy().astype(np.int64)})[0]
+e_q8 = s_q8.run(None, {"tokens": toks.numpy().astype(np.int64)})[0]
+cos = lambda a, b: float(np.sum(a * b) / (np.linalg.norm(a) * np.linalg.norm(b)))
+cos_fp = min(cos(a, b) for a, b in zip(ref_ts, e_fp))
+cos_q8 = min(cos(a, b) for a, b in zip(ref_ts, e_q8))
+print(f"text onnx fp32 vs torchscript min cos {cos_fp:.6f}; int8 {cos_q8:.4f}")
+assert cos_fp > 0.9999, "fp32 ONNX text encoder doesn't match TorchScript"
+assert cos_q8 > 0.98, "int8 text encoder too far from fp32"
+os.remove(text_fp32)
+
+# ---------------------------------------------------------------- test image (COCO val2017 #39769: two cats, two remotes)
+img_path = os.path.join(OUT, "coco-cats.jpg")
+urllib.request.urlretrieve("http://images.cocodataset.org/val2017/000000039769.jpg", img_path)
+from PIL import Image  # noqa: E402
+
+rgb = np.array(Image.open(img_path).convert("RGB"))
+ih, iw = rgb.shape[:2]
+with open(os.path.join(OUT, "coco-cats.rgb"), "wb") as f:     # raw pixels so Java sees identical input
+    f.write(struct.pack(">ii", iw, ih))
+    f.write(rgb.tobytes())
+GT = {"cat": [[13.24, 52.05, 314.02, 470.93], [345.4, 23.85, 640.37, 368.72]],
+      "remote": [[40.16, 70.81, 175.55, 117.98], [333.24, 72.55, 368.33, 187.66]]}
+x, s, px, py = letterbox(rgb)
+
+# ---------------------------------------------------------------- detectors
+names = ["cat", "remote"]
+ref = {"H": H, "W": W, "MAXC": MAXC, "conf": CONF, "nmsIou": NMS_IOU,
+       "tokenizer": [{"text": t, "ids": [int(v) for v in row if v != 0]} for t, row in zip(PROMPTS_TOK, toks.numpy())],
+       "embedFp32": {n: e.tolist() for n, e in zip(PROMPTS_TOK[:2], ref_ts[:2])},
+       "image": {"w": iw, "h": ih, "scale": s, "padx": px, "pady": py},
+       "gt": GT, "models": {}}
+txt_raw = np.zeros((1, MAXC, 512), np.float32)
+txt_raw[0, :2] = s_q8.run(None, {"tokens": clip.tokenize(names).numpy().astype(np.int64)})[0]
+
+
+class Wrap(torch.nn.Module):
+    def __init__(self, net):
+        super().__init__()
+        self.net = net
+
+    def forward(self, images, txt):
+        return self.net.predict(images, tpe=txt)
+
+
+for scale in ("n", "s"):
+    print(f"== yoloe-26{scale}")
+    m = YOLOE(f"yoloe-26{scale}.yaml").load(f"yoloe-26{scale}-seg.pt")
+    net = m.model.eval().float()
+    net.fuse(verbose=False)
+    for mod in net.modules():
+        if isinstance(mod, Detect):
+            mod.export, mod.format, mod.dynamic, mod.shape = True, "onnx", False, None
+            mod.postprocess = lambda p: p          # keep every anchor: [B, A, 4+N]
+    w = Wrap(net).eval()
+    ti = torch.from_numpy(x)[None]
+    tt = torch.from_numpy(txt_raw)
+    y_pt = w(ti, tt)
+    y_pt = (y_pt[0] if isinstance(y_pt, (list, tuple)) else y_pt).numpy()
+    path = os.path.join(OUT, f"yoloe-26{scale}-det.onnx")
+    torch.onnx.export(w, (ti, tt), path, input_names=["images", "txt"], output_names=["out"],
+                      opset_version=17, dynamo=False)
+    try:
+        import onnxslim
+        onnxslim.slim(path, path)
+    except Exception as e:  # optional
+        print("onnxslim skipped:", e)
+    sd = ort.InferenceSession(path, providers=["CPUExecutionProvider"])
+    y_ox = sd.run(None, {"images": x[None], "txt": txt_raw})[0]
+    print("output", y_ox.shape, "max |onnx - torch|", float(np.abs(y_ox - y_pt).max()))
+    assert y_ox.shape[2] == 4 + MAXC and np.abs(y_ox - y_pt).max() < 1e-2
+    dets = postprocess(y_ox[0], len(names), s, px, py, iw, ih)
+    for d in dets:
+        d["label"] = names[d["cls"]]
+    print(json.dumps([(d["label"], round(d["score"], 3), [round(v) for v in d["box"]]) for d in dets]))
+    for lab, boxes in GT.items():
+        for g in boxes:
+            best = max((iou(g, d["box"]) for d in dets if d["label"] == lab), default=0)
+            print(f"  GT {lab} {g}: best IoU {best:.2f}")
+            assert best > 0.6, f"yoloe-26{scale} missed a {lab}"
+    # Ultralytics' own predictor on the same prompts, as a semantic cross-check.
+    m2 = YOLOE(f"yoloe-26{scale}-seg.pt")
+    m2.set_classes(names, m2.get_text_pe(names))
+    r = m2.predict(img_path, conf=CONF, verbose=False)[0]
+    ul = [{"label": names[int(c)], "box": b.tolist()} for b, c in zip(r.boxes.xyxy, r.boxes.cls)]
+    for d in ul:
+        best = max((iou(d["box"], e["box"]) for e in dets if e["label"] == d["label"]), default=0)
+        print(f"  ultralytics {d['label']} {[round(v) for v in d['box']]}: best IoU with ours {best:.2f}")
+    ref["models"][f"yoloe-26{scale}-det.onnx"] = {"prompts": names, "dets": dets,
+                                                   "rawFirstRows": y_ox[0, :3].tolist()}
+
+with open(os.path.join(OUT, "live-reference.json"), "w") as f:
+    json.dump(ref, f)
+for fn in sorted(os.listdir(OUT)):
+    print(f"{fn:36s} {os.path.getsize(os.path.join(OUT, fn)) / 1e6:8.1f} MB")
