@@ -113,6 +113,13 @@
   .item.hl { outline: 1.5px solid var(--c); }
   .item .sw { width: 12px; height: 12px; border-radius: 4px; background: var(--c); flex: none; }
   .item .n { color: var(--dim); font-size: 12.5px; }
+  .timing { margin-top: 12px; padding-top: 10px; border-top: 1px solid var(--line); }
+  .tbar { display: flex; height: 10px; border-radius: 999px; overflow: hidden; background: var(--panel2); margin: 6px 0 8px; }
+  .tbar i { display: block; height: 100%; }
+  .tleg { display: grid; grid-template-columns: auto 1fr auto; gap: 3px 8px; font-size: 12.5px; color: var(--dim); align-items: center; }
+  .tleg .k { width: 9px; height: 9px; border-radius: 3px; }
+  .tleg b { color: var(--text); font-weight: 600; font-variant-numeric: tabular-nums; text-align: right; }
+  .warnline { color: var(--accent); font-size: 12.5px; margin-top: 6px; }
   .tips { margin: 8px 0 0; padding-left: 18px; color: var(--dim); font-size: 13.5px; }
 
   /* sheet */
@@ -228,6 +235,7 @@
       <button class="btn ghost" id="shareBtn"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="18" cy="5" r="3"/><circle cx="6" cy="12" r="3"/><circle cx="18" cy="19" r="3"/><path d="M8.6 13.5l6.8 4M15.4 6.5l-6.8 4"/></svg>Share</button></div>
     <div class="muted small" id="resSub"></div>
     <div class="found" id="found"></div>
+    <div class="timing" id="timing" hidden></div>
     <ul class="tips" id="tips" hidden>
       <li>Try a simpler word ("bag" rather than "my old backpack").</li>
       <li>Switch to <b>One thing</b> and describe it ("the blue mug on the shelf").</li>
@@ -253,6 +261,7 @@
   <h4>Threads</h4>
   <div class="row"><span id="thrText"></span><span class="spacer"></span><button class="btn ghost" id="thrAuto">Auto</button></div>
   <input type="range" id="thr" min="2" max="8" step="1">
+  <div class="toggle"><button class="switch" id="repackSw" aria-label="Fast 4-bit kernels"></button><span class="muted small">Fast 4-bit kernels: re-lays the language model out for this CPU's int8 matrix instructions. Same results; uses about 1.7 GB more memory.</span></div>
 
   <h4>Model</h4>
   <div id="disks"></div>
@@ -290,9 +299,9 @@ const MODES = [
 ];
 const DETAILS = [ { v: 448, n: 'Quick', s: '448 px' }, { v: 640, n: 'Balanced', s: '640 px' }, { v: 896, n: 'Fine', s: '896 px' } ];
 const DECODES = [
-  { v: 1, n: 'Exact', s: 'recommended', note: 'Writes boxes one step at a time. Fastest on a phone CPU, and the reference output.' },
-  { v: 0, n: 'Parallel', s: 'hybrid', note: 'Parallel box decoding. Built for GPUs; on a phone it is usually slower, but can win on very busy photos.' },
-  { v: 2, n: 'Parallel+', s: 'fast', note: 'Parallel decoding with no step-by-step fallback.' },
+  { v: 1, n: 'Exact', s: 'one token', note: 'Writes each box one token at a time (about 6 passes of the language model per box). The reference output.' },
+  { v: 0, n: 'Parallel', s: 'whole boxes', note: 'Predicts a whole box per pass, falling back to one token at a time when unsure. Fewer passes, so it should be quicker on busy photos; compare the timing under the results.' },
+  { v: 2, n: 'Parallel+', s: 'no fallback', note: 'Whole boxes only, never one token at a time. Fastest, least careful.' },
 ];
 let cfg = { mode: store.get('mode', 'objects'), detail: store.get('detail', 640), decode: store.get('decode', 1) };
 let S = {};              // native state
@@ -357,7 +366,7 @@ function renderStatus() {
   if (S.downloading) { st.textContent = 'Downloading'; st.className = 'chip warn'; return; }
   if (S.importing) { st.textContent = 'Importing'; st.className = 'chip warn'; return; }
   if (!S.model) { st.textContent = 'No model'; st.className = 'chip'; return; }
-  if (S.warming) { st.textContent = 'Loading model'; st.className = 'chip warn'; return; }
+  if (S.warming) { st.textContent = 'Preparing model'; st.className = 'chip warn'; return; }
   st.textContent = 'Ready'; st.className = 'chip ok';
 }
 
@@ -462,7 +471,34 @@ function renderResults(res) {
       (counts[d.label] > 1 ? ' <span class="n">#' + seen[d.label] + '</span>' : '') + '</span><span class="n">' + pos + '</span></button>';
   }).join('');
   $('tips').hidden = n > 0 || (res && res.cancelled);
+  renderTiming(res);
   $('shareBtn').hidden = n === 0;
+}
+
+const TCOL = { pre: '#8b97a8', vision: '#4fd1ff', project: '#b69cff', prefill: '#ff8a3d', decode: '#ffc733' };
+function fmtS(ms) { return ms >= 10000 ? (ms / 1000).toFixed(0) + ' s' : (ms / 1000).toFixed(1) + ' s'; }
+function renderTiming(res) {
+  const el = $('timing');
+  const st = res && res.stats;
+  if (!st || !st.ms) { el.hidden = true; return; }
+  const m = st.ms;
+  const parts = [
+    ['vision', 'Looking (vision encoder)', m.vision, st.patches ? st.patches + ' patches' : ''],
+    ['prefill', 'Reading (language model)', m.project + m.prefill, st.promptTokens ? st.promptTokens + ' tokens' : ''],
+    ['decode', 'Writing boxes', m.decode, st.genTokens ? st.genTokens + ' tokens in ' + st.steps + ' passes' + (m.decode > 0 && st.steps ? ', ' + (1000 * st.steps / m.decode).toFixed(1) + ' passes/s' : '') : ''],
+    ['pre', 'Preparing photo', m.pre, res.inputW ? res.inputW + '×' + res.inputH : ''],
+  ];
+  const total = parts.reduce((a, p) => a + (p[2] || 0), 0) || 1;
+  const modeName = (DECODES.find((d) => d.v === st.mode) || {}).n || '';
+  let h = '<div class="row small"><b style="flex:1">Where the time went</b><span class="muted">' + fmtS(total) + '</span></div>';
+  h += '<div class="tbar">' + parts.map((p) => '<i style="width:' + (100 * (p[2] || 0) / total) + '%;background:' + TCOL[p[0]] + '"></i>').join('') + '</div>';
+  h += '<div class="tleg">' + parts.map((p) => '<span class="k" style="background:' + TCOL[p[0]] + '"></span><span>' + p[1] + (p[3] ? ' · ' + esc(p[3]) : '') + '</span><b>' + fmtS(p[2] || 0) + '</b>').join('') + '</div>';
+  const ld = st.load || {};
+  h += '<div class="muted small" style="margin-top:8px">' + [modeName, res.threads ? res.threads + ' threads' : '', ld.repacked ? 'fast 4-bit kernels on' : 'fast 4-bit kernels off',
+    (S.model || '').replace('locate-anything-', '').replace('.gguf', '')].filter(Boolean).join(' · ') + '</div>';
+  if (st.maxNew && st.genTokens >= st.maxNew) h += '<div class="warnline">Stopped at the ' + st.maxNew + '-token limit, so there may be more than it marked.</div>';
+  el.innerHTML = h;
+  el.hidden = false;
 }
 
 function where(b) {
@@ -502,7 +538,7 @@ function unfocus() {
 
 /* ---------------- running ---------------- */
 const STAGES = {
-  '-1': ['Loading the model', 'First search after opening the app'],
+  '-1': ['Preparing the model', 'Once per app start: mapping and repacking the weights'],
   1: ['Preparing the photo', ''],
   2: ['Looking at the photo', 'Vision encoder'],
   3: ['Reading your request', 'Language model'],
@@ -510,7 +546,7 @@ const STAGES = {
   5: ['Marking what it finds', 'Boxes appear as they are found'],
   6: ['Finishing', ''],
 };
-function timingKey() { return cfg.detail + ':' + cfg.decode + ':' + (S.model || ''); }
+function timingKey() { return cfg.detail + ':' + cfg.decode + ':' + (S.model || '') + ':' + (S.repack !== false) + ':v2'; }
 function estimate() {
   const t = store.get('timing', {})[timingKey()];
   return t || null;   // {1:ms,2:ms,4:ms,5:ms}
@@ -573,11 +609,10 @@ function finishRun(res) {
   clearInterval(timerId);
   $('progress').hidden = true;
   $('scan').classList.remove('on');
-  if (res && !res.cancelled && !res.error && stage >= 1) {
+  if (res && !res.cancelled && !res.error && res.stats && res.stats.ms) {
     setStage(6);
-    if (stageTimes[1] && stageTimes[2]) {
-      const all = store.get('timing', {}); all[timingKey()] = stageTimes; store.set('timing', all);
-    }
+    const m = res.stats.ms;
+    const all = store.get('timing', {}); all[timingKey()] = { 1: m.pre, 2: m.vision, 4: m.project + m.prefill, 5: m.decode }; store.set('timing', all);
   }
 }
 
@@ -616,6 +651,7 @@ function renderSheet() {
   $('thr').max = Math.max(2, cores); $('thr').value = cur || auto;
   $('thrText').textContent = (cur ? cur + ' threads' : 'Auto: ' + auto + ' threads') + ' of ' + cores + ' cores';
   $('thrAuto').hidden = !cur;
+  $('repackSw').classList.toggle('on', S.repack !== false);
   $('disks').innerHTML = (S.onDisk || []).length ? S.onDisk.map((f) =>
     '<div class="disk"><span class="nm">' + esc(f.name) + (f.name.endsWith('.part') ? '' : '') + '<br><span class="muted small">' + gb(f.bytes) + (f.name === S.model ? ' · in use' : '') + '</span></span>' +
     (f.name === S.model ? '' : '<button class="btn ghost" data-use="' + esc(f.name) + '">Use</button>') +
@@ -661,7 +697,9 @@ $('mobileSw').onclick = () => { mobileData = !mobileData; renderSetup(); };
 $('importBtn').onclick = $('importBtn2').onclick = () => { closeSheet(); A.importModel(); };
 $('moreModels').onclick = () => { closeSheet(); showSetup = true; render(); window.scrollTo({ top: 0, behavior: 'smooth' }); };
 $('setupClose').onclick = () => { showSetup = false; render(); };
-$('thr').oninput = () => { A.setThreads(+$('thr').value); };
+$('thr').oninput = () => { const v = +$('thr').value; $('thrText').textContent = v + ' threads of ' + (S.cores || 8) + ' cores'; };
+$('thr').onchange = () => { A.setThreads(+$('thr').value); };
+$('repackSw').onclick = () => { A.setRepack(!S.repack); };
 $('thrAuto').onclick = () => { A.setThreads(0); };
 
 /* ---------------- native -> page ---------------- */
@@ -750,7 +788,7 @@ function makeSim() {
     { id: 'q8_0', file: 'locate-anything-q8_0.gguf', bytes: 6.26e9, note: 'Same boxes, largest' },
   ];
   const state = () => JSON.stringify({
-    cpu: { ok: true, dotprod: true, i8mm: true, fp16: true, bf16: true }, ramGB: 11.6, cores: 8, autoThreads: 8, threads: 0,
+    cpu: { ok: true, dotprod: true, i8mm: true, fp16: true, bf16: true }, ramGB: 11.6, cores: 8, autoThreads: 8, threads: 0, repack: sim.repack !== false,
     freeBytes: 182e9, model: sim.model, modelBytes: sim.model ? 4.72e9 : 0,
     onDisk: sim.model ? [{ name: sim.model, bytes: 4.72e9 }] : [], variants,
     downloading: !!sim.dl, importing: false, running: sim.running, ready: !!sim.model, warming: false, hasPhoto: true,
@@ -805,11 +843,14 @@ function makeSim() {
       setTimeout(() => { if (!sim.abort) FIUI.onStage(5); }, t);
       wanted.forEach((a, i) => setTimeout(() => { if (!sim.abort) FIUI.onPartial({ detections: wanted.slice(0, i + 1) }); }, t + 900 * (i + 1)));
       const end = t + 900 * (wanted.length + 1);
-      sim.timer = setTimeout(() => { sim.running = false; FIUI.onResult({ detections: wanted, ms: Date.now() - t0, cancelled: false, inputW: 640, inputH: 480 }); push(); }, end);
+      const n = wanted.length;
+      const stats = { ms: { pre: 300, vision: 2200, project: 120, prefill: 2480, decode: 900 * (n + 1) }, patches: 1564, imgTokens: 391, promptTokens: 436,
+        genTokens: 7 * n + 1, steps: 7 * n, maxNew: 256, mode: 1, load: { ms: 0, repackMs: 3100, repacked: 253, repackedMB: 1771 } };
+      sim.timer = setTimeout(() => { sim.running = false; FIUI.onResult({ detections: wanted, ms: Date.now() - t0, cancelled: false, inputW: 640, inputH: 480, threads: 8, stats }); push(); }, end);
     },
     cancel() { sim.abort = true; clearTimeout(sim.timer); sim.running = false; FIUI.onResult({ detections: [], ms: 1200, cancelled: true }); push(); },
     share() { toast('(preview) would open the share sheet'); },
-    setThreads() {}, haptic() {}, openLink(w) { toast('(preview) would open ' + w); },
+    setThreads() {}, setRepack(v) { sim.repack = v; push(); }, haptic() {}, openLink(w) { toast('(preview) would open ' + w); },
   };
 }
 })();

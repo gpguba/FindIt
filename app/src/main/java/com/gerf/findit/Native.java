@@ -10,8 +10,9 @@ final class Native {
 
     static synchronized boolean isLoadedSafe() { return loaded; }
 
-    /** Returns a context handle, or 0 (see loadError()). Maps the model file; cheap after the first time. */
-    static native long load(String path, int threads);
+    /** Returns a context handle, or 0 (see loadError()). Maps the model file; with repack the
+     *  4-bit LM weights are also copied into ggml's faster CPU layout (~1.7 GB RAM, a few seconds). */
+    static native long load(String path, int threads, boolean repack);
     static native String loadError();
     static native void free(long ctx);
 

@@ -29,6 +29,8 @@ int      la_capi_aborted(void);
 int      la_capi_stage(void);   /* 0 idle, 1 preprocess, 2 vision, 3 project, 4 prefill, 5 decode, 6 done */
 /* Boxes decoded so far in the current/last run (malloc'd JSON, free via la_capi_free_string). */
 char*    la_capi_partial_json(la_ctx* ctx);
+/* Where the time went in the last run + model-load facts (malloc'd JSON). */
+char*    la_capi_stats_json(void);
 #ifdef __cplusplus
 }
 #endif

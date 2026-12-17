@@ -84,6 +84,7 @@ public class MainActivity extends Activity {
     private static long ctx = 0;
     private static String ctxPath = null;
     private static int ctxThreads = 0;
+    private static boolean ctxRepack = true;
     private static volatile boolean running = false;
     private static volatile boolean warming = false;
 
@@ -290,6 +291,7 @@ public class MainActivity extends Activity {
             o.put("cores", Runtime.getRuntime().availableProcessors());
             o.put("autoThreads", autoThreads());
             o.put("threads", prefs.getInt("threads", 0));
+            o.put("repack", prefs.getBoolean("repack", true));
             StatFs sf = new StatFs(modelDir().getAbsolutePath());
             o.put("freeBytes", sf.getAvailableBytes());
             File m = activeModel();
@@ -547,12 +549,13 @@ public class MainActivity extends Activity {
         File m = activeModel();
         if (m == null) return "No model yet. Download one first.";
         int t = threads();
-        if (ctx != 0 && m.getAbsolutePath().equals(ctxPath) && t == ctxThreads) return null;
+        boolean rp = prefs.getBoolean("repack", true);
+        if (ctx != 0 && m.getAbsolutePath().equals(ctxPath) && t == ctxThreads && rp == ctxRepack) return null;
         Native.ensureLoaded();
         if (ctx != 0) { Native.free(ctx); ctx = 0; ctxPath = null; }
-        long h = Native.load(m.getAbsolutePath(), t);
+        long h = Native.load(m.getAbsolutePath(), t, rp);
         if (h == 0) return Native.loadError();
-        ctx = h; ctxPath = m.getAbsolutePath(); ctxThreads = t;
+        ctx = h; ctxPath = m.getAbsolutePath(); ctxThreads = t; ctxRepack = rp;
         return null;
     }
 
@@ -561,6 +564,23 @@ public class MainActivity extends Activity {
         warming = true;
         pushState();
         worker.execute(() -> {
+            String err = ensureEngine();
+            warming = false;
+            if (err != null) js("FIUI.onError(" + q(err) + ")");
+            pushState();
+        });
+    }
+
+    private volatile boolean rewarmQueued = false;
+
+    /** Settings that change how the model is loaded: reload now, in the background. */
+    private void rewarm() {
+        if (running || activeModel() == null || !CpuCheck.ok() || rewarmQueued) return;
+        rewarmQueued = true;
+        warming = true;
+        pushState();
+        worker.execute(() -> {
+            rewarmQueued = false;
             String err = ensureEngine();
             warming = false;
             if (err != null) js("FIUI.onError(" + q(err) + ")");
@@ -578,6 +598,7 @@ public class MainActivity extends Activity {
         pushState();
         // Reset BEFORE queueing, so a Cancel tapped straight away still counts.
         if (ctx != 0) Native.controlReset();
+        if (warming || ctx == 0) js("FIUI.onStage(-1)");   // queued behind model preparation
         final boolean[] cancelledEarly = {false};
         worker.execute(() -> {
             long t0 = System.currentTimeMillis();
@@ -844,6 +865,12 @@ public class MainActivity extends Activity {
         @JavascriptInterface public void setThreads(int n) {
             prefs.edit().putInt("threads", Math.max(0, Math.min(16, n))).apply();
             pushState();
+            ui.post(MainActivity.this::rewarm);
+        }
+        @JavascriptInterface public void setRepack(boolean on) {
+            prefs.edit().putBoolean("repack", on).apply();
+            pushState();
+            ui.post(MainActivity.this::rewarm);
         }
         @JavascriptInterface public void haptic() { buzz(); }
         @JavascriptInterface public void openLink(String which) {

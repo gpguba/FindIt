@@ -64,6 +64,11 @@ std::vector<Box> Engine::locate_image(const Image& img, const std::string& query
     // 2) prompt input_ids (chat template + (gh/2)*(gw/2) <IMG_CONTEXT> tokens)
     std::vector<int32_t> prompt_ids = build_prompt(tok_, P.gh, P.gw, query);
     if(prompt_ids.empty()) return empty;
+    stat_set(STAT_PATCHES, (long)P.gh * P.gw);
+    stat_set(STAT_IMG_TOKENS, (long)(P.gh / 2) * (P.gw / 2));
+    stat_set(STAT_PROMPT_TOKENS, (long)prompt_ids.size());
+    stat_set(STAT_MAX_NEW, max_new);
+    stat_set(STAT_MODE, mode==Mode::Slow ? 1 : mode==Mode::Fast ? 2 : 0);
 
     // 3) vision encoder -> vit_final [1152, gh*gw]; raw flat is already token-major
     //    ([token,hidden]) == what merge_patches expects. 2x2 merge -> [N,4608].
@@ -93,6 +98,7 @@ std::vector<Box> Engine::locate_image(const Image& img, const std::string& query
     else                 ok = lm.decode_hybrid(prompt_ids, projected, max_new, gen_ids,
                                                nullptr, /*fast=*/mode==Mode::Fast,
                                                /*early_stop=*/!std::getenv("LA_NO_EARLYSTOP"));
+    stat_set(STAT_GEN_TOKENS, (long)gen_ids.size());
     if(!ok) return empty;
 
     // 6) parse boxes. Coords denormalize against the ORIGINAL image dims — the

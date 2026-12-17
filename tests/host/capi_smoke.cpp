@@ -38,6 +38,11 @@ int main(int argc, char** argv) {
     la_capi_control_reset();
     CHECK(la_capi_partial_json(nullptr) == nullptr, "partial_json(NULL) is safe");
     CHECK(la_capi_load("/nonexistent.gguf", 1) == nullptr, "missing model -> NULL");
+    {
+        char* st = la_capi_stats_json();
+        CHECK(st && std::strncmp(st, "{\"ms\":{\"pre\":0,", 15) == 0 && st[std::strlen(st) - 1] == '}', "stats JSON after reset");
+        if (st) { std::printf("  %s\n", st); la_capi_free_string(st); }
+    }
     if (argc < 4) { std::printf(fails ? "SOME FAILED\n" : "ALL PASSED (no model given)\n"); return fails ? 1 : 0; }
 
     int mode = argc > 4 ? std::atoi(argv[4]) : 1;
@@ -74,6 +79,7 @@ int main(int argc, char** argv) {
     CHECK(js != nullptr, "locate_rgb returns JSON");
     std::printf("  %dx%d mode=%d %.1fs -> %s\n", nw, nh, mode, secs, js ? js : la_capi_last_error(ctx));
     if (js) la_capi_free_string(js);
+    if (char* st = la_capi_stats_json()) { std::printf("  stats %s\n", st); la_capi_free_string(st); }
 
     // Cancel mid-run: must return promptly with aborted set.
     la_capi_control_reset();

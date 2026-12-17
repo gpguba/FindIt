@@ -15,6 +15,17 @@ Changes for running on a phone:
   so far so boxes can be drawn as they appear.
 - **Raw RGB input** (`engine.*`, `la_capi.*`): `la_capi_locate_rgb` takes pixels the app has
   already decoded and resized, plus `la_capi_control_reset/request_abort/aborted/stage/partial_json`.
+- **Repacked 4-bit weights** (`model_loader.*`, `repack_for_cpu`): the Q4_K language-model
+  matmul weights (`lm.blk.*` attention/MLP and `lm.output`) are copied into ggml's
+  `CPU_REPACK` buffer, which re-lays them out for the int8 matrix-multiply kernels
+  (NEON+i8mm on phones, AVX2 on PCs). Same quantised values; ~1.7 GB more RAM.
+  `LA_NO_REPACK=1` turns it off. Only those tensors are moved, because they are only ever
+  used as `ggml_mul_mat` src0, the one op the repacked layout supports.
+- **Prefetch** (`model_loader.cpp`): `madvise(MADV_WILLNEED)` on the mapping right after load.
+- **Per-run stats** (`la_control.*`): stage durations and token counts, `la_capi_stats_json()`.
 - **Logging** (`common.hpp`): `LA_LOG` goes to logcat on Android.
 
-Host tests for these are in `tests/host/`.
+Build: ggml with llamafile (tinyBLAS) on, which handles the f32 vision-encoder matmuls;
+every LocateAnything GGUF keeps the vision tower in f32 (only the LM is quantised).
+
+Host tests for these are in `tests/host/` (`test_repack` needs `-DFINDIT_HOST_NATIVE=ON`).

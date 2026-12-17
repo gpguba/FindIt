@@ -4,7 +4,15 @@
 #include "backend.hpp"
 
 #include "ggml-backend.h"
+#include "ggml-cpu.h"
+#include "la_control.hpp"
 
+#include <atomic>
+#include <chrono>
+#include <cstdlib>
+#include <cstring>
+#include <regex>
+#include <thread>
 #include <fcntl.h>
 #include <sys/mman.h>
 #include <sys/stat.h>
@@ -52,6 +60,9 @@ bool ModelLoader::load(const std::string& path){
         ::close(fd);   // the mapping keeps the file alive
         if (m == MAP_FAILED) { map_ = nullptr; map_size_ = 0; LA_LOG("mmap failed: %s", path.c_str()); return false; }
         map_ = m;
+        // Start reading the whole file into the page cache in the background, so
+        // the first search doesn't stall on page faults.
+        ::madvise(map_, map_size_, MADV_WILLNEED);
         const size_t data_off = gguf_get_data_offset(gguf_);
         const int64_t n = gguf_get_n_tensors(gguf_);
         for (int64_t i = 0; i < n; ++i) {
@@ -92,7 +103,98 @@ bool ModelLoader::load(const std::string& path){
         ggml_tensor* t = ggml_get_tensor(ctx_, nm);
         if (t) tensors_[nm] = t;
     }
+    if (!std::getenv("LA_NO_REPACK")) repack_for_cpu();
     return cfg_.vit_hidden>0 && cfg_.vit_n_layers>0;
+}
+
+// ---- Find It: repack the 4-bit LM weights for this CPU ----
+// ggml has faster matmul kernels for Q4_K (8x8 tiles using ARM int8 matrix
+// multiply / AVX2), but only for weights that live in its CPU_REPACK buffer,
+// which re-lays them out on upload. The mmap'd tensors above don't qualify, so
+// copy just the LM matmul weights (~1.7 GB for the q4_k model) into one. Same
+// quantised values, so the same results; costs that much RAM and a few seconds.
+// These weights are only ever used as ggml_mul_mat src0 (qwen2.cpp, lm.cpp),
+// which is the one op the repacked layout supports.
+static ggml_backend_buffer_type_t find_repack_buft() {
+    ggml_backend_dev_t dev = ggml_backend_dev_by_type(GGML_BACKEND_DEVICE_TYPE_CPU);
+    if (!dev) return nullptr;
+    ggml_backend_reg_t reg = ggml_backend_dev_backend_reg(dev);
+    auto get = (ggml_backend_dev_get_extra_bufts_t)
+        ggml_backend_reg_get_proc_address(reg, "ggml_backend_dev_get_extra_bufts");
+    if (!get) return nullptr;
+    for (ggml_backend_buffer_type_t* b = get(dev); b && *b; ++b)
+        if (std::strcmp(ggml_backend_buft_name(*b), "CPU_REPACK") == 0) return *b;
+    return nullptr;
+}
+
+static bool repackable(const std::string& name, const ggml_tensor* t) {
+    static const std::regex re(
+        "^lm\\.blk\\.[0-9]+\\.(attn_q|attn_k|attn_v|attn_o|ffn_gate|ffn_up|ffn_down)\\.weight$");
+    if (!(name == "lm.output.weight" || std::regex_match(name, re))) return false;
+    if (t->type != GGML_TYPE_Q4_K || ggml_n_dims(t) != 2 || t->ne[1] % 8 != 0) return false;
+    // Mirrors ggml_repack_get_optimal_repack_type() for Q4_K.
+    return ggml_cpu_has_avx2() || (ggml_cpu_has_neon() && (ggml_cpu_has_matmul_int8() || ggml_cpu_has_dotprod()));
+}
+
+void ModelLoader::repack_for_cpu() {
+    auto t0 = std::chrono::steady_clock::now();
+    ggml_cpu_init();   // CPU feature flags must be known before choosing kernels
+    ggml_backend_buffer_type_t buft = find_repack_buft();
+    if (!buft) { LA_LOG("repack: no CPU_REPACK buffer type"); return; }
+
+    std::vector<std::string> names;
+    for (auto& kv : tensors_) if (repackable(kv.first, kv.second)) names.push_back(kv.first);
+    if (names.empty()) { LA_LOG("repack: nothing to repack (model type not supported)"); return; }
+
+    ggml_init_params ip{ ggml_tensor_overhead() * (names.size() + 1), nullptr, /*no_alloc=*/true };
+    repack_ctx_ = ggml_init(ip);
+    if (!repack_ctx_) return;
+    std::vector<ggml_tensor*> src, dst;
+    for (auto& n : names) {
+        ggml_tensor* s = tensors_[n];
+        ggml_tensor* d = ggml_dup_tensor(repack_ctx_, s);
+        ggml_set_name(d, n.c_str());
+        src.push_back(s); dst.push_back(d);
+    }
+    repack_buf_ = ggml_backend_alloc_ctx_tensors_from_buft(repack_ctx_, buft);
+    if (!repack_buf_) {
+        LA_LOG("repack: couldn't allocate memory; using the weights as they are");
+        ggml_free(repack_ctx_); repack_ctx_ = nullptr; return;
+    }
+    ggml_backend_buffer_set_usage(repack_buf_, GGML_BACKEND_BUFFER_USAGE_WEIGHTS);
+    for (ggml_tensor* d : dst) {
+        if (!d->extra) {   // ggml found no kernel for it after all: back out entirely
+            LA_LOG("repack: no kernel for %s; using the weights as they are", d->name);
+            ggml_backend_buffer_free(repack_buf_); repack_buf_ = nullptr;
+            ggml_free(repack_ctx_); repack_ctx_ = nullptr; return;
+        }
+    }
+    // Repack in parallel: tensors are independent.
+    std::atomic<size_t> next{0};
+    auto work = [&] {
+        for (size_t i; (i = next.fetch_add(1)) < dst.size(); )
+            ggml_backend_tensor_set(dst[i], src[i]->data, 0, ggml_nbytes(src[i]));
+    };
+    unsigned nth = std::max(1u, std::min(8u, std::thread::hardware_concurrency()));
+    std::vector<std::thread> pool;
+    for (unsigned k = 1; k < nth; ++k) pool.emplace_back(work);
+    work();
+    for (auto& th : pool) th.join();
+
+    double mb = 0;
+    for (size_t i = 0; i < dst.size(); ++i) {
+        tensors_[names[i]] = dst[i];
+        mb += ggml_nbytes(dst[i]) / 1048576.0;
+        // The mmap'd copy is no longer read; let the kernel drop those pages.
+        uintptr_t a = (uintptr_t)src[i]->data, e = a + ggml_nbytes(src[i]);
+        uintptr_t pg = (uintptr_t)sysconf(_SC_PAGESIZE);
+        uintptr_t a2 = (a + pg - 1) & ~(pg - 1), e2 = e & ~(pg - 1);
+        if (e2 > a2) ::madvise((void*)a2, e2 - a2, MADV_DONTNEED);
+    }
+    double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
+    repacked_ = (int)dst.size();
+    LA_LOG("repack: %d tensors, %.0f MB in %.0f ms", repacked_, mb, ms);
+    load_stats_set(0, ms, repacked_, mb);
 }
 
 ggml_tensor* ModelLoader::tensor(const std::string& name) const {
@@ -174,6 +276,8 @@ ModelLoader::~ModelLoader(){
     if (device_ctx_) ggml_free(device_ctx_);
     if (gguf_) gguf_free(gguf_);
     if (ctx_)  ggml_free(ctx_);
+    if (repack_buf_) ggml_backend_buffer_free(repack_buf_);
+    if (repack_ctx_) ggml_free(repack_ctx_);
     if (map_)  ::munmap(map_, map_size_);
 }
 

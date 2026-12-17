@@ -5,6 +5,7 @@
 //  - stage:   what the engine is doing now, polled by the UI.
 //  - partial: the tokens generated so far, so the UI can draw boxes as they appear.
 #include <cstdint>
+#include <string>
 #include <vector>
 
 namespace la {
@@ -31,6 +32,25 @@ void partial_begin(int img_w, int img_h);
 void partial_set(const int32_t* ids, size_t n);
 // Copies the current partial tokens + image size. Returns false if none.
 bool partial_get(std::vector<int32_t>& ids, int& img_w, int& img_h);
+
+// Find It: per-run statistics (where the time went), reset by control_reset().
+// Stage durations come from the control_set_stage() timestamps.
+enum StatKey : int {
+    STAT_PATCHES = 0,      // ViT patch grid gh*gw
+    STAT_IMG_TOKENS,       // LM image tokens after the 2x2 merge
+    STAT_PROMPT_TOKENS,    // full prompt incl. image tokens
+    STAT_GEN_TOKENS,       // tokens the LM produced
+    STAT_STEPS,            // LM forward passes during decode
+    STAT_MAX_NEW,          // decode length cap
+    STAT_MODE,             // 0 hybrid, 1 exact, 2 fast
+    STAT_COUNT
+};
+void stat_set(int key, long v);
+void stat_add(int key, long v);
+// Model-load facts that persist across runs (not cleared by control_reset).
+void load_stats_set(double load_ms, double repack_ms, int repacked_tensors, double repacked_mb);
+// JSON: {"ms":{"pre","vision","project","prefill","decode"},"patches",...,"load":{...}}
+std::string stats_json();
 
 // ggml_abort_callback-compatible.
 bool control_abort_cb(void* data);

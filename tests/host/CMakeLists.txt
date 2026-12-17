@@ -7,3 +7,6 @@ target_include_directories(test_mmap_loader PRIVATE ../../app/src/main/cpp/locat
 target_link_libraries(test_mmap_loader PRIVATE locate_anything)
 add_executable(capi_smoke capi_smoke.cpp)
 target_link_libraries(capi_smoke PRIVATE locate_anything)
+add_executable(test_repack test_repack.cpp)
+target_include_directories(test_repack PRIVATE ../../app/src/main/cpp/locate-anything/src)
+target_link_libraries(test_repack PRIVATE locate_anything)

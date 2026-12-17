@@ -34,6 +34,10 @@ jobs:
           build-host/test_mmap_loader build-host/tiny.gguf
           sh tests/host/test_truncated.sh build-host/tiny.gguf build-host/test_mmap_loader
           build-host/capi_smoke
+          # Same code with ggml's repack kernels available (AVX2 on the runner):
+          cmake -S tests/host -B build-native -DCMAKE_BUILD_TYPE=Release -DFINDIT_HOST_NATIVE=ON
+          cmake --build build-native -j4 --target test_repack
+          build-native/test_repack build-native/repack.gguf
 
       - name: Pick NDK
         run: |

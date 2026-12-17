@@ -3,6 +3,7 @@
 #include <android/log.h>
 #include <sys/stat.h>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <string>
 #include <vector>
@@ -15,6 +16,8 @@
 #define LOGI(...) __android_log_print(ANDROID_LOG_INFO, TAG, __VA_ARGS__)
 
 static std::string g_load_error;
+static double g_load_ms = 0;
+static int g_threads = 0;
 
 static std::string jstr(JNIEnv* env, jstring s) {
     if (!s) return "";
@@ -47,7 +50,7 @@ static void ggml_to_logcat(enum ggml_log_level level, const char* text, void*) {
 extern "C" {
 
 JNIEXPORT jlong JNICALL
-Java_com_gerf_findit_Native_load(JNIEnv* env, jclass, jstring jpath, jint threads) {
+Java_com_gerf_findit_Native_load(JNIEnv* env, jclass, jstring jpath, jint threads, jboolean repack) {
     static bool log_set = false;
     if (!log_set) { ggml_log_set(ggml_to_logcat, nullptr); log_set = true; }
     g_load_error.clear();
@@ -63,6 +66,7 @@ Java_com_gerf_findit_Native_load(JNIEnv* env, jclass, jstring jpath, jint thread
         return 0;
     }
 
+    if (repack) unsetenv("LA_NO_REPACK"); else setenv("LA_NO_REPACK", "1", 1);
     auto t0 = std::chrono::steady_clock::now();
     la_ctx* ctx = la_capi_load(path.c_str(), threads);
     auto ms = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - t0).count();
@@ -70,6 +74,8 @@ Java_com_gerf_findit_Native_load(JNIEnv* env, jclass, jstring jpath, jint thread
         g_load_error = "The model file couldn't be opened. It may be truncated or the wrong model; try downloading it again.";
         return 0;
     }
+    g_load_ms = (double)ms;
+    g_threads = (int)threads;
     LOGI("model loaded in %lld ms, %d threads", (long long)ms, (int)threads);
     return (jlong)(intptr_t)ctx;
 }
@@ -138,9 +144,11 @@ Java_com_gerf_findit_Native_locate(JNIEnv* env, jclass, jlong h, jintArray jargb
     }
     // body is {"detections":[...]} -> splice extra fields before the final '}'.
     if (!body.empty() && body.back() == '}') body.pop_back();
-    char tail[96];
-    std::snprintf(tail, sizeof tail, ",\"ms\":%lld,\"cancelled\":%s", ms, cancelled ? "true" : "false");
+    char tail[160];
+    std::snprintf(tail, sizeof tail, ",\"ms\":%lld,\"cancelled\":%s,\"loadMs\":%.0f,\"threads\":%d",
+                  ms, cancelled ? "true" : "false", g_load_ms, g_threads);
     body += tail;
+    if (char* st = la_capi_stats_json()) { body += ",\"stats\":"; body += st; la_capi_free_string(st); }
     if (!err.empty()) {
         body += ",\"error\":\"";
         for (char c : err) { if (c == '"' || c == '\\') body += '\\'; if ((unsigned char)c >= 0x20) body += c; }

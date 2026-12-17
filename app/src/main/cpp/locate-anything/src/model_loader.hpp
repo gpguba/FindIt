@@ -71,6 +71,13 @@ private:
     // under pressure instead of killing the app.
     void*  map_      = nullptr;
     size_t map_size_ = 0;
+    // Find It: LM weights copied into ggml's CPU_REPACK buffer (see repack_for_cpu).
+    void repack_for_cpu();
+    ggml_context*        repack_ctx_ = nullptr;
+    ggml_backend_buffer* repack_buf_ = nullptr;
+    int repacked_ = 0;
+public:
+    int repacked_tensors() const { return repacked_; }
 };
 
 }  // namespace la

@@ -300,6 +300,7 @@ bool LMForward::decode_greedy_resident(const std::vector<int32_t>& prompt_ids,
         std::vector<float> emb;
         embed_tokens_host(std::vector<int32_t>{next}, emb);
         if(!run_resident_causal(emb, 1, kv.past_len, kv, logits)){ kv.free(); return false; }
+        stat_add(STAT_STEPS, 1);
         next = argmax(logits);
         out_ids.push_back(next);
         partial_set(out_ids.data(), out_ids.size());
@@ -343,6 +344,7 @@ bool LMForward::decode_hybrid(const std::vector<int32_t>& prompt_ids,
         if(control_aborted()){ kv.free(); return false; }
         if((int)generated.size() > prompt_len)
             partial_set(generated.data() + prompt_len, generated.size() - prompt_len);
+        stat_add(STAT_STEPS, 1);
         const int n_recompute = (int)generated.size() - cached_len;  // uncached committed
         if(st.use_mtp){
             // block input: embeds of generated[cached_len:] ++ {generated.back(), mask x5}
