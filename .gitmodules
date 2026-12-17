@@ -1,3 +1,4 @@
 [submodule "app/src/main/cpp/ggml"]
 	path = app/src/main/cpp/ggml
 	url = https://github.com/ggml-org/ggml
+	ignore = dirty

@@ -21,8 +21,9 @@ else()
     set(GGML_NATIVE OFF CACHE BOOL "" FORCE)
 endif()
 set(GGML_OPENMP         OFF CACHE BOOL "" FORCE)   # ggml's own thread pool; no libomp.so to ship
-# llamafile's tinyBLAS: faster f32/f16/q8_0 matmuls. The vision encoder ships as
-# f32 in every LocateAnything GGUF, so this is where its time goes.
+# llamafile's tinyBLAS: much faster f32 matmuls. The vision encoder ships as f32 in
+# every LocateAnything GGUF. ggml disables it on i8mm builds; cmake/patch_ggml.cmake
+# keeps it for f32 weights only.
 set(GGML_LLAMAFILE      ON  CACHE BOOL "" FORCE)
 set(GGML_CPU_REPACK     ON  CACHE BOOL "" FORCE)
 set(GGML_CUDA   OFF CACHE BOOL "" FORCE)
@@ -32,6 +33,7 @@ set(GGML_CANN   OFF CACHE BOOL "" FORCE)
 if(ANDROID_ABI STREQUAL "arm64-v8a" OR CMAKE_SYSTEM_PROCESSOR MATCHES "aarch64|arm64")
     set(GGML_CPU_ARM_ARCH "armv8.6-a+dotprod+i8mm+fp16" CACHE STRING "" FORCE)
 endif()
+include(cmake/patch_ggml.cmake)
 add_subdirectory(ggml EXCLUDE_FROM_ALL)
 
 # ---- locate-anything.cpp (vendored, see locate-anything/FINDIT_CHANGES.md) ----

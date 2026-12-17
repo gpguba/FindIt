@@ -25,7 +25,10 @@ Changes for running on a phone:
 - **Per-run stats** (`la_control.*`): stage durations and token counts, `la_capi_stats_json()`.
 - **Logging** (`common.hpp`): `LA_LOG` goes to logcat on Android.
 
-Build: ggml with llamafile (tinyBLAS) on, which handles the f32 vision-encoder matmuls;
-every LocateAnything GGUF keeps the vision tower in f32 (only the LM is quantised).
+Build: ggml with llamafile (tinyBLAS) on for the f32 vision-encoder matmuls; every
+LocateAnything GGUF keeps the vision tower in f32 (only the LM is quantised). ggml itself
+disables llamafile on i8mm builds, so `../cmake/patch_ggml.cmake` patches `ggml-cpu.c` at
+configure time to keep it for f32 weights only (quantised weights still use ggml's i8mm
+kernels).
 
 Host tests for these are in `tests/host/` (`test_repack` needs `-DFINDIT_HOST_NATIVE=ON`).
