@@ -23,11 +23,13 @@
     const photo = JSON.parse(A.selfTestPhoto('cat, remote') || '{}');
     log('PHOTO', photo);
     T.setPrompts('person, cat, dog, chair, tv, couch, table, cup, plant');
-    for (let s = 5; s <= 60; s += 5) {
-      await sleep(5000);
+    // Emulated ARM is ~100x slower than a phone: a frame takes seconds here, so 3 in 90 s
+    // shows the camera keeps delivering while the model works.
+    for (let s = 10; s <= 90; s += 10) {
+      await sleep(10000);
       log('frames', { after: s, frames, boxes, lastStats });
     }
-    log(frames > 0 ? 'ok' : 'FAIL', 'camera frames analysed: ' + frames + ', errors: ' + errors.length);
+    log(frames >= 3 && !errors.length ? 'ok' : 'FAIL', 'camera frames analysed: ' + frames + ', errors: ' + errors.length);
   } catch (e) {
     log('FAIL', String(e && e.stack || e));
   }

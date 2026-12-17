@@ -288,7 +288,7 @@ public class LiveActivity extends Activity {
             analysisSize = analysis != null ? analysis : new Size(640, 480);
             tensor = new float[3 * YoloeLive.W * YoloeLive.H];
             reader = ImageReader.newInstance(analysisSize.getWidth(), analysisSize.getHeight(), ImageFormat.YUV_420_888, 3);
-            reader.setOnImageAvailableListener(this::onFrame, aiHandler);
+            reader.setOnImageAvailableListener(this::onFrame, camHandler);
             //noinspection MissingPermission
             cm.openCamera(id, new CameraDevice.StateCallback() {
                 @Override public void onOpened(CameraDevice d) { opening = false; camera = d; startSession(); }
@@ -378,16 +378,42 @@ public class LiveActivity extends Activity {
         preview.setTransform(m);
     }
 
-    /** Analysis thread: newest frame only, one at a time. */
+    /**
+     * Camera thread: take the newest frame, convert it to the model's input and release it
+     * straight away, so the camera never waits on the model. Frames that arrive while the
+     * model is busy are dropped.
+     */
     private void onFrame(ImageReader r) {
         Image img = r.acquireLatestImage();
         if (img == null) return;
-        final YoloeLive y = yoloe;
         try {
-            if (paused || busy || y == null) return;
+            final YoloeLive y = yoloe;
+            final Handler ai = aiHandler;
+            if (paused || busy || y == null || ai == null) return;
+            if (y.labels().isEmpty() && !promptsDirty) return;
             busy = true;
+            long t0 = System.nanoTime();
+            Image.Plane[] p = img.getPlanes();
+            LiveFrames.yuvToTensor(p[0].getBuffer(), p[1].getBuffer(), p[2].getBuffer(), img.getWidth(), img.getHeight(),
+                    p[0].getRowStride(), p[1].getRowStride(), p[1].getPixelStride(), frameRotation(),
+                    tensor, YoloeLive.W, YoloeLive.H, lb);
+            final double convMs = (System.nanoTime() - t0) / 1e6;
+            img.close();
+            img = null;
+            if (!ai.post(() -> detect(y, convMs))) busy = false;
+        } catch (Throwable t) {
+            busy = false;
+            android.util.Log.e(SelfTest.TAG, "live frame", t);
+            js("Live.onError(" + JSONObject.quote("Camera frame failed: " + SelfTest.describe(t)) + ")");
+        } finally {
+            if (img != null) img.close();
+        }
+    }
+
+    /** Model thread: one converted frame (tensor + lb, owned by this thread while busy). */
+    private void detect(YoloeLive y, double convMs) {
+        try {
             List<Det> dets;
-            double convMs;
             synchronized (y) {   // the self-test photo check shares the model
                 if (promptsDirty) {
                     promptsDirty = false;
@@ -396,26 +422,18 @@ public class LiveActivity extends Activity {
                 }
                 y.conf = conf;
                 if (y.labels().isEmpty()) return;
-                long t0 = System.nanoTime();
-                Image.Plane[] p = img.getPlanes();
-                LiveFrames.yuvToTensor(p[0].getBuffer(), p[1].getBuffer(), p[2].getBuffer(), img.getWidth(), img.getHeight(),
-                        p[0].getRowStride(), p[1].getRowStride(), p[1].getPixelStride(), frameRotation(),
-                        tensor, YoloeLive.W, YoloeLive.H, lb);
-                convMs = (System.nanoTime() - t0) / 1e6;
-                img.close();
-                img = null;
                 ImageOps.Letterbox box = ImageOps.Letterbox.of(lb[0], (int) lb[1], (int) lb[2], (int) lb[3], (int) lb[4]);
                 dets = y.detectPrepared(tensor, box);
             }
-            if (++frames % 30 == 1) android.util.Log.i(SelfTest.TAG, String.format(java.util.Locale.US,
-                    "live frame %d: %dx%d rot %d, %d boxes, conv %.1f ms, run %.1f ms, %.1f fps",
-                    frames, analysisSize.getWidth(), analysisSize.getHeight(), frameRotation(), dets.size(), convMs, y.lastRunMs, fps));
             long now = System.nanoTime();
             if (lastFrameNs > 0) {
                 double inst = 1e9 / (now - lastFrameNs);
                 fps = fps == 0 ? inst : fps * 0.85 + inst * 0.15;
             }
             lastFrameNs = now;
+            if (++frames % 30 == 1) android.util.Log.i(SelfTest.TAG, String.format(java.util.Locale.US,
+                    "live frame %d: %dx%d rot %d, %d boxes, conv %.1f ms, run %.1f ms, %.1f fps",
+                    frames, analysisSize.getWidth(), analysisSize.getHeight(), frameRotation(), dets.size(), convMs, y.lastRunMs, fps));
             JSONArray out = new JSONArray();
             for (Det d : dets) {
                 JSONObject o = new JSONObject();
@@ -426,10 +444,9 @@ public class LiveActivity extends Activity {
             }
             js(String.format(java.util.Locale.US, "Live.onFrame(%s,%.1f,%.1f,%.1f,%.1f)", out, fps, convMs, y.lastRunMs, y.lastPostMs));
         } catch (Throwable t) {
-            android.util.Log.e(SelfTest.TAG, "live frame", t);
+            android.util.Log.e(SelfTest.TAG, "live detect", t);
             js("Live.onError(" + JSONObject.quote("Detection failed: " + SelfTest.describe(t)) + ")");
         } finally {
-            if (img != null) img.close();
             busy = false;
         }
     }
